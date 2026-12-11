@@ -66,7 +66,7 @@ import ir.cmbtools.ledger.ui.common.GradientHeader
 import ir.cmbtools.ledger.ui.common.LabeledField
 import ir.cmbtools.ledger.ui.common.SectionCard
 import ir.cmbtools.ledger.ui.theme.AccentGreen
-import ir.cmbtools.ledger.ui.theme.PrimaryCyan
+import ir.cmbtools.ledger.ui.theme.PrimaryBrand
 import ir.cmbtools.ledger.ui.theme.TextMuted
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -75,6 +75,45 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.ui.graphics.graphicsLayer
+import ir.cmbtools.ledger.ui.common.AppButton
+import ir.cmbtools.ledger.ui.common.AppButtonDefaults
+import ir.cmbtools.ledger.ui.common.AppButtonStyle
+
+/**
+ * دکمهٔ همگام‌سازی با آیکون چرخان هنگام به‌روزرسانی — حس «زنده» بودن به‌روزرسانی پنل
+ */
+@Composable
+private fun SyncButton(vm: AppViewModel, modifier: Modifier = Modifier, label: String = "همگام‌سازی الان") {
+    val syncing by vm.busy.collectAsStateWithLifecycle()
+    val transition = rememberInfiniteTransition(label = "syncSpin")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(900, LinearEasing)),
+        label = "angle"
+    )
+    OutlinedButton(onClick = { vm.syncPanel() }, modifier = modifier) {
+        Icon(
+            imageVector = Icons.Rounded.Sync,
+            contentDescription = null,
+            modifier = Modifier
+                .size(18.dp)
+                .graphicsLayer {
+                    rotationZ = if (syncing) angle else 0f
+                }
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(label)
+    }
+}
 
 @Composable
 fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
@@ -219,7 +258,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
             selectedTabIndex = tab,
             edgePadding = 6.dp,
             containerColor = MaterialTheme.colorScheme.surface,
-            contentColor = PrimaryCyan
+            contentColor = PrimaryBrand
         ) {
             SettingsTab.entries.forEachIndexed { index, item ->
                 Tab(
@@ -328,9 +367,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
                             OutlinedButton(onClick = { vm.diagnosePanel() }, modifier = Modifier.fillMaxWidth()) {
                                 Text("عیب‌یابی کامل")
                             }
-                            OutlinedButton(onClick = { vm.syncPanel() }, modifier = Modifier.fillMaxWidth()) {
-                                Text("همگام‌سازی الان")
-                            }
+                            SyncButton(vm, modifier = Modifier.fillMaxWidth())
                         }
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -350,9 +387,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
                                 OutlinedButton(onClick = { vm.diagnosePanel() }, modifier = Modifier.weight(1f)) {
                                     Text("عیب‌یابی")
                                 }
-                                OutlinedButton(onClick = { vm.syncPanel() }, modifier = Modifier.weight(1f)) {
-                                    Text("همگام‌سازی")
-                                }
+                                SyncButton(vm, modifier = Modifier.weight(1f), label = "همگام‌سازی")
                             }
                         }
                     }
@@ -360,7 +395,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
 
                 if (panelStatus.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
-                    Text(panelStatus, color = PrimaryCyan, style = MaterialTheme.typography.labelMedium)
+                    Text(panelStatus, color = PrimaryBrand, style = MaterialTheme.typography.labelMedium)
                 }
 
                 // ── آدرس‌های دقیق: چیزی پنهان نماند ──
@@ -535,7 +570,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
                     )
                 }
                 vm.lastSync.collectAsStateWithLifecycle().value?.let { r ->
-                    Text(r.message, color = PrimaryCyan, style = MaterialTheme.typography.labelMedium)
+                    Text(r.message, color = PrimaryBrand, style = MaterialTheme.typography.labelMedium)
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -547,7 +582,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
                 )
                 Text(
                     "پس از همگام‌سازی، با ریست حجم یا شروع دوبارهٔ دورهٔ زمانی، فاکتور تمدید خودکار صادر می‌شود.",
-                    color = PrimaryCyan,
+                    color = PrimaryBrand,
                     style = MaterialTheme.typography.labelMedium
                 )
                 SwitchLine(
@@ -595,9 +630,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
                         },
                         modifier = Modifier.weight(1f)
                     ) { Text("ذخیره") }
-                    OutlinedButton(onClick = { vm.syncPanel() }, modifier = Modifier.weight(1f)) {
-                        Text("همگام‌سازی الان")
-                    }
+                    SyncButton(vm, modifier = Modifier.weight(1f))
                 }
             }
 
@@ -863,7 +896,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
                     "پیامک‌های بانکی و تاریخچهٔ پیامک‌های ارسالی"
                 ).forEach { line ->
                     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
-                        Text("• ", color = PrimaryCyan, style = MaterialTheme.typography.bodyMedium)
+                        Text("• ", color = PrimaryBrand, style = MaterialTheme.typography.bodyMedium)
                         Text(line, style = MaterialTheme.typography.bodyMedium)
                     }
                 }

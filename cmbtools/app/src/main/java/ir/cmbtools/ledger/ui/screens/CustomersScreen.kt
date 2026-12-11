@@ -17,8 +17,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FloatingActionButton
@@ -51,8 +51,11 @@ import ir.cmbtools.ledger.ui.common.SearchField
 import ir.cmbtools.ledger.ui.theme.AccentAmber
 import ir.cmbtools.ledger.ui.theme.AccentGreen
 import ir.cmbtools.ledger.ui.theme.AccentRed
-import ir.cmbtools.ledger.ui.theme.PrimaryCyan
+import ir.cmbtools.ledger.ui.theme.PrimaryBrand
 import ir.cmbtools.ledger.ui.theme.TextMuted
+import ir.cmbtools.ledger.ui.common.AppButton
+import ir.cmbtools.ledger.ui.common.AppButtonDefaults
+import ir.cmbtools.ledger.ui.common.AppButtonStyle
 
 @Composable
 fun CustomersScreen(vm: AppViewModel, nav: NavHostController) {
@@ -72,7 +75,7 @@ fun CustomersScreen(vm: AppViewModel, nav: NavHostController) {
             FloatingActionButton(
                 onClick = { showAdd = true },
                 containerColor = MaterialTheme.colorScheme.primary
-            ) { Icon(Icons.Default.Add, contentDescription = "مشتری جدید") }
+            ) { Icon(Icons.Rounded.Add, contentDescription = "مشتری جدید") }
         }
     ) { padding ->
         LazyColumn(
@@ -107,11 +110,13 @@ fun CustomersScreen(vm: AppViewModel, nav: NavHostController) {
             }
 
             items(filtered, key = { it.customer.id }) { row ->
-                CustomerRowCard(
-                    row = row,
-                    onClick = { nav.navigate("customer/${row.customer.id}") },
-                    onDelete = { customerToDelete = row }
-                )
+                androidx.compose.foundation.layout.Box(Modifier.animateItem()) {
+                    CustomerRowCard(
+                        row = row,
+                        onClick = { nav.navigate("customer/${row.customer.id}") },
+                        onDelete = { customerToDelete = row }
+                    )
+                }
             }
 
             item { Spacer(Modifier.height(70.dp)) }
@@ -128,13 +133,22 @@ fun CustomersScreen(vm: AppViewModel, nav: NavHostController) {
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    vm.archiveCustomer(row.customer.id)
-                    customerToDelete = null
-                }) { Text("حذف از فهرست") }
+                AppButton(
+                    text = "حذف از فهرست",
+                    onClick = {
+                        vm.archiveCustomer(row.customer.id)
+                        customerToDelete = null
+                    },
+                    height = AppButtonDefaults.HeightCompact
+                )
             },
             dismissButton = {
-                TextButton(onClick = { customerToDelete = null }) { Text("انصراف") }
+                AppButton(
+                    text = "انصراف",
+                    onClick = { customerToDelete = null },
+                    style = AppButtonStyle.TEXT,
+                    height = AppButtonDefaults.HeightCompact
+                )
             }
         )
     }
@@ -167,7 +181,7 @@ fun CustomerRowCard(row: CustomerRow, onClick: () -> Unit, onDelete: () -> Unit 
                 .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            Text(row.customer.name.firstOrNull()?.toString() ?: "?", color = PrimaryCyan, fontWeight = FontWeight.Bold)
+            Text(row.customer.name.firstOrNull()?.toString() ?: "?", color = PrimaryBrand, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -202,7 +216,7 @@ fun CustomerRowCard(row: CustomerRow, onClick: () -> Unit, onDelete: () -> Unit 
             )
         }
         IconButton(onClick = onDelete) {
-            Icon(Icons.Default.Delete, contentDescription = "حذف مشتری", tint = AccentRed)
+            Icon(Icons.Rounded.Delete, contentDescription = "حذف مشتری", tint = AccentRed)
         }
     }
 }
@@ -242,7 +256,14 @@ fun CustomerEditorDialog(
                 vm.saveCustomer(existing?.id ?: 0L, name, phone, card, note, credit) { id -> onSaved(id) }
             }) { Text("ذخیره") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف") } }
+        dismissButton = {
+            AppButton(
+                text = "انصراف",
+                onClick = onDismiss,
+                style = AppButtonStyle.TEXT,
+                height = AppButtonDefaults.HeightCompact
+            )
+        }
     )
 }
 

@@ -16,7 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -56,7 +56,7 @@ import ir.cmbtools.ledger.ui.common.StatusPill
 import ir.cmbtools.ledger.ui.common.statusColor
 import ir.cmbtools.ledger.ui.theme.AccentAmber
 import ir.cmbtools.ledger.ui.theme.AccentGreen
-import ir.cmbtools.ledger.ui.theme.PrimaryCyan
+import ir.cmbtools.ledger.ui.theme.PrimaryBrand
 import ir.cmbtools.ledger.ui.theme.TextMuted
 import java.time.LocalDate
 
@@ -98,7 +98,7 @@ fun CustomerDetailScreen(vm: AppViewModel, customerId: Long, nav: NavHostControl
             action = {
                 Row {
                     IconButton(onClick = { showEdit = true }) {
-                        Icon(Icons.Default.Edit, contentDescription = "ویرایش", tint = MaterialTheme.colorScheme.onPrimary)
+                        Icon(Icons.Rounded.Edit, contentDescription = "ویرایش", tint = MaterialTheme.colorScheme.onPrimary)
                     }
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت", tint = MaterialTheme.colorScheme.onPrimary)
@@ -254,7 +254,7 @@ fun CustomerDetailScreen(vm: AppViewModel, customerId: Long, nav: NavHostControl
                                 if (p.unallocatedRial > 0) {
                                     Text(
                                         "اعتبار باقی‌مانده: " + Money.format(p.unallocatedRial),
-                                        color = PrimaryCyan, style = MaterialTheme.typography.labelMedium
+                                        color = PrimaryBrand, style = MaterialTheme.typography.labelMedium
                                     )
                                 }
                             }
@@ -305,7 +305,7 @@ fun CustomerDetailScreen(vm: AppViewModel, customerId: Long, nav: NavHostControl
                                     if (acc.lastRenewedAtMillis > 0) {
                                         Text(
                                             "آخرین تمدید: " + Jalali.formatDateTime(acc.lastRenewedAtMillis),
-                                            color = PrimaryCyan,
+                                            color = PrimaryBrand,
                                             style = MaterialTheme.typography.labelMedium
                                         )
                                     }
@@ -476,8 +476,8 @@ fun PaymentDialog(
                             .clickable { invoiceId = 0L },
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("خودکار (قدیمی‌ترین بدهی)", color = if (invoiceId == 0L) PrimaryCyan else TextMuted)
-                        if (invoiceId == 0L) Text("✓", color = PrimaryCyan)
+                        Text("خودکار (قدیمی‌ترین بدهی)", color = if (invoiceId == 0L) PrimaryBrand else TextMuted)
+                        if (invoiceId == 0L) Text("✓", color = PrimaryBrand)
                     }
                     openInvoices.take(5).forEach { inv ->
                         Row(
@@ -489,9 +489,9 @@ fun PaymentDialog(
                             Text(
                                 Money.toPersian(inv.number) + " • مانده " + Money.format(inv.remainingRial, withUnit = false),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (invoiceId == inv.id) PrimaryCyan else TextMuted
+                                color = if (invoiceId == inv.id) PrimaryBrand else TextMuted
                             )
-                            if (invoiceId == inv.id) Text("✓", color = PrimaryCyan)
+                            if (invoiceId == inv.id) Text("✓", color = PrimaryBrand)
                         }
                     }
                 }

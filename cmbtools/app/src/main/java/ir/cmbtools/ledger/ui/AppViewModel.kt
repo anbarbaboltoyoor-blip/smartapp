@@ -81,6 +81,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val panelStatus: StateFlow<String> = _panelStatus.asStateFlow()
 
     private val _lastSync = MutableStateFlow<SyncReport?>(null)
+
+    /** شمارندهٔ رویدادهای جشن (confetti) — با هر موفقیت یکی زیاد می‌شود */
+    private val _celebrate = MutableStateFlow(0)
+    val celebrate: StateFlow<Int> = _celebrate.asStateFlow()
+
+    private fun celebrate() {
+        _celebrate.value += 1
+    }
+
     val lastSync: StateFlow<SyncReport?> = _lastSync.asStateFlow()
 
     /** نتیجهٔ عیب‌یابی گام‌به‌گام پنل (تنظیمات → عیب‌یابی) */
@@ -380,6 +389,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val smsResult = sendInvoiceSmsInternal(invoiceId)
                 result = result.copy(message = result.message + " | " + smsResult.message)
             }
+            if (result.ok) celebrate()
             success(result.message)
         } catch (e: Exception) {
             result = ActionResult(false, e.message ?: "خطای صدور فاکتور")
@@ -506,6 +516,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val smsResult = sendInvoiceSmsInternal(invoiceId)
                 result = result.copy(message = result.message + " | " + smsResult.message)
             }
+            if (result.ok) celebrate()
             success(result.message)
         } catch (e: Exception) {
             result = if (renewed) {
@@ -650,6 +661,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 append(if (receipt.ok) "رسید واریزی برای مشتری پیامک شد" else "رسید پیامکی ارسال نشد: ${receipt.message}")
             }
         }
+        celebrate()
         success(msg.ifBlank { "پرداخت ثبت شد" })
         onDone(msg)
     }
@@ -664,6 +676,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 result.receiptSms.ok -> "؛ رسید برای مشتری پیامک شد"
                 else -> "؛ رسید پیامکی ارسال نشد: ${result.receiptSms.message}"
             }
+            celebrate()
             success("پرداخت از پیامک ثبت و تطبیق شد$receiptMessage")
         }.onFailure { failure(it.message ?: "خطا در تطبیق") }
     }
@@ -851,6 +864,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun syncPanel() = viewModelScope.launch {
         _busy.value = true
+        _busyText.value = "در حال همگام‌سازی…"
         try {
             val report = c.syncEngine.sync()
             _lastSync.value = report
@@ -865,6 +879,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             failure(e.message ?: "همگام‌سازی ناموفق")
         } finally {
             _busy.value = false
+            _busyText.value = ""
         }
     }
 

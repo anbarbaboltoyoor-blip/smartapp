@@ -5,8 +5,15 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideIntoContainer
+import androidx.compose.animation.slideOutOfContainer
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,12 +30,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.Assessment
-import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.People
-import androidx.compose.material.icons.filled.Receipt
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.AccountBalance
+import androidx.compose.material.icons.rounded.Assessment
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.Receipt
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Dashboard
@@ -59,6 +66,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -68,6 +76,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlinx.coroutines.delay
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -77,6 +86,7 @@ import ir.cmbtools.ledger.AppContainer
 import ir.cmbtools.ledger.LedgerApp
 import ir.cmbtools.ledger.core.BackgroundExecutionAccess
 import ir.cmbtools.ledger.Notifications
+import ir.cmbtools.ledger.ui.common.ConfettiOverlay
 import ir.cmbtools.ledger.ui.screens.BankSmsScreen
 import ir.cmbtools.ledger.ui.screens.CustomerDetailScreen
 import ir.cmbtools.ledger.ui.screens.CustomersScreen
@@ -100,12 +110,12 @@ data class NavItem(
  * داشبورد یا انتهای گزارش‌ها باز می‌شد).
  */
 private val navItems = listOf(
-    NavItem("dashboard", "داشبورد", Icons.Outlined.Dashboard, Icons.Filled.Dashboard),
-    NavItem("customers", "مشتری", Icons.Outlined.People, Icons.Filled.People),
-    NavItem("invoices", "فاکتور", Icons.Outlined.Receipt, Icons.Filled.Receipt),
-    NavItem("bank", "بانک", Icons.Outlined.AccountBalance, Icons.Filled.AccountBalance),
-    NavItem("reports", "گزارش", Icons.Outlined.Assessment, Icons.Filled.Assessment),
-    NavItem("settings", "تنظیمات", Icons.Outlined.Settings, Icons.Filled.Settings)
+    NavItem("dashboard", "داشبورد", Icons.Outlined.Dashboard, Icons.Rounded.Dashboard),
+    NavItem("customers", "مشتری", Icons.Outlined.People, Icons.Rounded.People),
+    NavItem("invoices", "فاکتور", Icons.Outlined.Receipt, Icons.Rounded.Receipt),
+    NavItem("bank", "بانک", Icons.Outlined.AccountBalance, Icons.Rounded.AccountBalance),
+    NavItem("reports", "گزارش", Icons.Outlined.Assessment, Icons.Rounded.Assessment),
+    NavItem("settings", "تنظیمات", Icons.Outlined.Settings, Icons.Rounded.Settings)
 )
 
 @Composable
@@ -273,24 +283,63 @@ fun AppRoot(container: AppContainer, notifications: Notifications) {
                     }
                 }
             }
+
+            // جشن موفقیت: بارش کاغذ رنگی هنگام صدور فاکتور/ثبت پرداخت/تمدید
+            val celebrate by vm.celebrate.collectAsStateWithLifecycle()
+            var confettiVisible by remember { mutableStateOf(false) }
+            LaunchedEffect(celebrate) {
+                if (celebrate > 0) {
+                    confettiVisible = true
+                    delay(1_700)
+                    confettiVisible = false
+                }
+            }
+            if (confettiVisible) {
+                ConfettiOverlay(Modifier.fillMaxSize())
+            }
         }
     }
 }
 
 /**
  * NavHost مشترک بین چیدمان گوشی و تبلت.
- * انیمیشن ورود/خروج خاموش است: جابه‌جایی بین سربرگ‌ها روی گوشی‌های ضعیف
- * کند به‌نظر می‌رسید (کاربر: «در جابجایی بین سربرگ‌ها کندی وجود دارد»).
+ * گذرهای نرم کوتاه (کمتر از ۳۰۰ میلی‌ثانیه): جابه‌جایی بین صفحات زنده است
+ * و همچنان سبک می‌ماند.
  */
 @Composable
 private fun AppNavHost(navController: NavHostController, vm: AppViewModel) {
     NavHost(
         navController = navController,
         startDestination = "dashboard",
-        enterTransition = { EnterTransition.None },
-        exitTransition = { ExitTransition.None },
-        popEnterTransition = { EnterTransition.None },
-        popExitTransition = { ExitTransition.None }
+        // گذرهای نرم بین صفحات — جهت جلو و برگشت همیشه مخالف هم (راست‌چین)
+        enterTransition = {
+            fadeIn(tween(220)) +
+                slideIntoContainer(
+                    towards = AnimatedContentTransitionScope.SlideDirection.Left,
+                    animationSpec = tween(260)
+                )
+        },
+        exitTransition = {
+            fadeOut(tween(170)) +
+                slideOutOfContainer(
+                    towards = AnimatedContentTransitionScope.SlideDirection.Left,
+                    animationSpec = tween(220)
+                )
+        },
+        popEnterTransition = {
+            fadeIn(tween(220)) +
+                slideIntoContainer(
+                    towards = AnimatedContentTransitionScope.SlideDirection.Right,
+                    animationSpec = tween(260)
+                )
+        },
+        popExitTransition = {
+            fadeOut(tween(170)) +
+                slideOutOfContainer(
+                    towards = AnimatedContentTransitionScope.SlideDirection.Right,
+                    animationSpec = tween(220)
+                )
+        }
     ) {
         composable("dashboard") { DashboardScreen(vm, navController) }
         composable("customers") { CustomersScreen(vm, navController) }
@@ -367,6 +416,29 @@ private fun LockScreen(correctPin: String, businessName: String, onUnlock: () ->
     }
 }
 
+/** آیکون سربرگ با پرش ملایم هنگام انتخاب — حس «زنده» بودن ناوبری */
+@Composable
+private fun NavIcon(item: NavItem, selected: Boolean) {
+    val scale by animateFloatAsState(
+        targetValue = if (selected) 1.15f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "navIconScale"
+    )
+    Icon(
+        imageVector = if (selected) item.selectedIcon else item.icon,
+        contentDescription = item.label,
+        modifier = Modifier
+            .height(24.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+    )
+}
+
 @Composable
 private fun BottomBar(navController: NavHostController) {
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -383,13 +455,7 @@ private fun BottomBar(navController: NavHostController) {
             NavigationBarItem(
                 selected = selected,
                 onClick = { if (!selected) navController.navigateToTab(item.route) },
-                icon = {
-                    Icon(
-                        imageVector = if (selected) item.selectedIcon else item.icon,
-                        contentDescription = item.label,
-                        modifier = Modifier.height(24.dp)
-                    )
-                },
+                icon = { NavIcon(item, selected) },
                 label = {
                     Text(
                         item.label,
@@ -426,12 +492,7 @@ private fun SideRail(navController: NavHostController) {
             NavigationRailItem(
                 selected = selected,
                 onClick = { if (!selected) navController.navigateToTab(item.route) },
-                icon = {
-                    Icon(
-                        imageVector = if (selected) item.selectedIcon else item.icon,
-                        contentDescription = item.label
-                    )
-                },
+                icon = { NavIcon(item, selected) },
                 label = { Text(item.label, style = MaterialTheme.typography.labelSmall) },
                 alwaysShowLabel = true
             )

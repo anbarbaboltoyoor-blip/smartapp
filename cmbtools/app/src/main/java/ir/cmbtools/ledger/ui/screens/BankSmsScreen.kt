@@ -50,6 +50,9 @@ import ir.cmbtools.ledger.ui.theme.AccentAmber
 import ir.cmbtools.ledger.ui.theme.AccentGreen
 import ir.cmbtools.ledger.ui.theme.AccentRed
 import ir.cmbtools.ledger.ui.theme.TextMuted
+import ir.cmbtools.ledger.ui.common.AppButton
+import ir.cmbtools.ledger.ui.common.AppButtonDefaults
+import ir.cmbtools.ledger.ui.common.AppButtonStyle
 
 @Composable
 fun BankSmsScreen(vm: AppViewModel, nav: NavHostController) {
@@ -160,10 +163,17 @@ fun BankSmsScreen(vm: AppViewModel, nav: NavHostController) {
                     if (sms.matchStatus == MatchStatus.UNMATCHED) {
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { pickCustomerFor = sms }) { Text("تخصیص به مشتری") }
-                            TextButton(onClick = { vm.ignoreBankSms(sms.id) }) {
-                                Text("نادیده بگیر", color = TextMuted)
-                            }
+                            AppButton(
+                                text = "تخصیص به مشتری",
+                                onClick = { pickCustomerFor = sms },
+                                height = AppButtonDefaults.HeightCompact
+                            )
+                            AppButton(
+                                text = "نادیده بگیر",
+                                onClick = { vm.ignoreBankSms(sms.id) },
+                                style = AppButtonStyle.TEXT,
+                                height = AppButtonDefaults.HeightCompact
+                            )
                         }
                     }
                 }
@@ -191,7 +201,13 @@ fun BankSmsScreen(vm: AppViewModel, nav: NavHostController) {
             onDismissRequest = { matchingSms = null },
             title = { Text("ثبت شد") },
             text = { Text("پرداخت به‌عنوان «پیامک بانکی» ثبت و به‌صورت خودکار روی قدیمی‌ترین بدهی تخصیص یافت.") },
-            confirmButton = { TextButton(onClick = { matchingSms = null }) { Text("باشه") } }
+            confirmButton = {
+                AppButton(
+                    text = "باشه",
+                    onClick = { matchingSms = null },
+                    height = AppButtonDefaults.HeightCompact
+                )
+            }
         )
     }
 }

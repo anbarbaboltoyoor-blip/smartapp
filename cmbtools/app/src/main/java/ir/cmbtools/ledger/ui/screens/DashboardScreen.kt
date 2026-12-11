@@ -20,7 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Payments
@@ -29,6 +29,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -45,13 +48,14 @@ import ir.cmbtools.ledger.ui.AppViewModel
 import ir.cmbtools.ledger.ui.common.CustomerPickerDialog
 import ir.cmbtools.ledger.ui.common.EmptyState
 import ir.cmbtools.ledger.ui.common.GradientHeader
+import ir.cmbtools.ledger.ui.common.pressScale
 import ir.cmbtools.ledger.ui.common.SectionCard
 import ir.cmbtools.ledger.ui.common.StatCard
 import ir.cmbtools.ledger.ui.common.statusColor
 import ir.cmbtools.ledger.ui.theme.AccentAmber
 import ir.cmbtools.ledger.ui.theme.AccentGreen
 import ir.cmbtools.ledger.ui.theme.AccentRed
-import ir.cmbtools.ledger.ui.theme.PrimaryCyan
+import ir.cmbtools.ledger.ui.theme.PrimaryBrand
 import ir.cmbtools.ledger.ui.theme.TextMuted
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,7 +78,7 @@ fun DashboardScreen(vm: AppViewModel, nav: NavHostController) {
             subtitle = Jalali.formatLong(java.time.LocalDate.now().toEpochDay()) + " • " + Jalali.weekdayName(Jalali.today()),
             action = {
                 IconButton(onClick = { nav.navigate("settings") }) {
-                    Icon(Icons.Default.Settings, contentDescription = "تنظیمات", tint = MaterialTheme.colorScheme.onPrimary)
+                    Icon(Icons.Rounded.Settings, contentDescription = "تنظیمات", tint = MaterialTheme.colorScheme.onPrimary)
                 }
             }
         )
@@ -86,16 +90,19 @@ fun DashboardScreen(vm: AppViewModel, nav: NavHostController) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.animateItem(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     StatCard(
                         title = "درآمد این ماه",
-                        value = Money.compact(summary.revenueThisMonthRial),
+                        value = summary.revenueThisMonthRial,
                         accent = AccentGreen,
                         modifier = Modifier.weight(1f)
                     )
                     StatCard(
                         title = "مطالبات (بدهکاران)",
-                        value = Money.compact(summary.totalReceivableRial),
+                        value = summary.totalReceivableRial,
                         accent = AccentAmber,
                         modifier = Modifier.weight(1f),
                         onClick = { nav.navigate("reports") }
@@ -103,18 +110,23 @@ fun DashboardScreen(vm: AppViewModel, nav: NavHostController) {
                 }
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.animateItem(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     StatCard(
                         title = "اکانت‌های فعال",
-                        value = Money.toPersian(summary.activeAccounts.toString()),
-                        accent = PrimaryCyan,
+                        value = summary.activeAccounts.toLong(),
+                        format = { Money.toPersian(it.toString()) },
+                        accent = PrimaryBrand,
                         modifier = Modifier.weight(1f),
                         subtitle = "${Money.toPersian(summary.expiringIn7Days.toString())} تا ۷ روز آینده منقضی",
                         onClick = { nav.navigate("settings") }
                     )
                     StatCard(
                         title = "پیامک در انتظار",
-                        value = Money.toPersian(summary.unmatchedBankSms.toString()),
+                        value = summary.unmatchedBankSms.toLong(),
+                        format = { Money.toPersian(it.toString()) },
                         accent = if (summary.unmatchedBankSms > 0) AccentRed else TextMuted,
                         modifier = Modifier.weight(1f),
                         subtitle = "تطبیق دستی لازم است",
@@ -144,12 +156,18 @@ fun DashboardScreen(vm: AppViewModel, nav: NavHostController) {
                                     verticalArrangement = Arrangement.Bottom
                                 ) {
                                     val ratio = (point.amountRial.toFloat() / max).coerceIn(0.02f, 1f)
+                                    // ارتفاع میله با انیمیشن بالا می‌آید — «زنده» شدن نمودار
+                                    val animatedRatio by animateFloatAsState(
+                                        targetValue = ratio,
+                                        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+                                        label = "barRatio"
+                                    )
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height((96 * ratio).dp)
+                                            .height((96 * animatedRatio).dp)
                                             .background(
-                                                if (point.amountRial > 0) PrimaryCyan.copy(alpha = 0.75f)
+                                                if (point.amountRial > 0) PrimaryBrand.copy(alpha = 0.75f)
                                                 else MaterialTheme.colorScheme.outlineVariant,
                                                 RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp)
                                             )
@@ -251,7 +269,7 @@ fun DashboardScreen(vm: AppViewModel, nav: NavHostController) {
                                             style = MaterialTheme.typography.labelMedium
                                         )
                                     }
-                                    Text("تمدید", color = PrimaryCyan, modifier = Modifier.clickable {
+                                    Text("تمدید", color = PrimaryBrand, modifier = Modifier.clickable {
                                         if (acc.customerId > 0) nav.navigate("customer/${acc.customerId}") else nav.navigate("settings")
                                     })
                                 }
@@ -280,14 +298,20 @@ fun DashboardScreen(vm: AppViewModel, nav: NavHostController) {
 
 @Composable
 private fun BigAction(label: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Column(
         modifier = modifier
             .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(18.dp))
-            .clickable { onClick() }
+            .pressScale(interaction)
+            .clickable(
+                interactionSource = interaction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                onClick = onClick
+            )
             .padding(horizontal = 12.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(icon, contentDescription = null, tint = PrimaryCyan, modifier = Modifier.size(28.dp))
+        Icon(icon, contentDescription = null, tint = PrimaryBrand, modifier = Modifier.size(28.dp))
         Spacer(Modifier.height(7.dp))
         Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }

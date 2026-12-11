@@ -14,8 +14,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -53,7 +53,7 @@ import ir.cmbtools.ledger.ui.common.statusColor
 import ir.cmbtools.ledger.ui.theme.AccentAmber
 import ir.cmbtools.ledger.ui.theme.AccentGreen
 import ir.cmbtools.ledger.ui.theme.AccentRed
-import ir.cmbtools.ledger.ui.theme.PrimaryCyan
+import ir.cmbtools.ledger.ui.theme.PrimaryBrand
 import ir.cmbtools.ledger.ui.theme.TextMuted
 
 @Composable
@@ -179,7 +179,7 @@ fun InvoiceDetailScreen(vm: AppViewModel, invoiceId: Long, nav: NavHostControlle
                         if (inv.subscriptionUrl.isNotBlank()) {
                             Text(
                                 inv.subscriptionUrl,
-                                color = PrimaryCyan,
+                                color = PrimaryBrand,
                                 style = MaterialTheme.typography.labelMedium
                             )
                             Spacer(Modifier.height(6.dp))
@@ -194,7 +194,7 @@ fun InvoiceDetailScreen(vm: AppViewModel, invoiceId: Long, nav: NavHostControlle
                                     }
                                     context.startActivity(android.content.Intent.createChooser(share, "اشتراک لینک"))
                                 }) {
-                                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.height(16.dp))
+                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.height(16.dp))
                                     Text(" ارسال")
                                 }
                             }
@@ -247,12 +247,12 @@ fun InvoiceDetailScreen(vm: AppViewModel, invoiceId: Long, nav: NavHostControlle
                     }
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(onClick = { showDeleteLocally = true }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.height(18.dp), tint = AccentRed)
+                        Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.height(18.dp), tint = AccentRed)
                         Text(" حذف فقط فاکتور از اپ", color = AccentRed)
                     }
                     Spacer(Modifier.height(6.dp))
                     OutlinedButton(onClick = { showDelete = true }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.height(18.dp), tint = AccentRed)
+                        Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.height(18.dp), tint = AccentRed)
                         Text(
                             if (inv.panelUserUuid.isNotBlank()) " حذف کامل فاکتور و اکانت پنل" else " حذف کامل فاکتور",
                             color = AccentRed

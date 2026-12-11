@@ -15,7 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,7 +44,7 @@ import ir.cmbtools.ledger.ui.common.StatusPill
 import ir.cmbtools.ledger.ui.common.statusColor
 import ir.cmbtools.ledger.ui.theme.AccentGreen
 import ir.cmbtools.ledger.ui.theme.AccentRed
-import ir.cmbtools.ledger.ui.theme.PrimaryCyan
+import ir.cmbtools.ledger.ui.theme.PrimaryBrand
 import ir.cmbtools.ledger.ui.theme.TextMuted
 
 @Composable
@@ -89,7 +89,7 @@ fun InvoicesScreen(vm: AppViewModel, nav: NavHostController) {
             FloatingActionButton(
                 onClick = { presetCustomer = 0; showNew = true },
                 containerColor = MaterialTheme.colorScheme.primary
-            ) { Icon(Icons.Default.Add, contentDescription = "فاکتور جدید") }
+            ) { Icon(Icons.Rounded.Add, contentDescription = "فاکتور جدید") }
         }
     ) { padding ->
         LazyColumn(
@@ -107,13 +107,13 @@ fun InvoicesScreen(vm: AppViewModel, nav: NavHostController) {
                             label,
                             modifier = Modifier
                                 .background(
-                                    if (filter == key) PrimaryCyan.copy(alpha = 0.18f)
+                                    if (filter == key) PrimaryBrand.copy(alpha = 0.18f)
                                     else MaterialTheme.colorScheme.surface,
                                     RoundedCornerShape(50)
                                 )
                                 .clickable { filter = key }
                                 .padding(horizontal = 14.dp, vertical = 6.dp),
-                            color = if (filter == key) PrimaryCyan else TextMuted,
+                            color = if (filter == key) PrimaryBrand else TextMuted,
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
@@ -134,6 +134,7 @@ fun InvoicesScreen(vm: AppViewModel, nav: NavHostController) {
             items(filtered, key = { it.id }) { inv ->
                 Row(
                     modifier = Modifier
+                        .animateItem()
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(14.dp))
                         .clickable { nav.navigate("invoice/${inv.id}") }

@@ -10,35 +10,37 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// Tiznet palette: deep navy + saturated electric blue, balanced with high-contrast surfaces.
-val Navy = Color(0xFFEAF1FF)
-val NavyDeep = Color(0xFFF5F8FF)
-val CardDark = Color(0xFFD6E2F5)
-val PrimaryCyan = Color(0xFF155EEF)
+// Tiznet palette: signature emerald green on warm cream — «پول و سلامت مالی».
+val PrimaryBrand = Color(0xFF067647)
+val EmeraldSoft = Color(0xFF10B981)
+val Cream = Color(0xFFFBF8F1)
+val CreamDeep = Color(0xFFF3EFE4)
 val AccentGreen = Color(0xFF16804A)
 val AccentAmber = Color(0xFFB45F06)
 val AccentRed = Color(0xFFCB3348)
-val TextMuted = Color(0xFF52627A)
+val TextMuted = Color(0xFF5C665E)
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF155EEF),
+    primary = Color(0xFF067647),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFDCE8FF),
-    onPrimaryContainer = Color(0xFF082B68),
-    secondary = Color(0xFF174AA6),
+    primaryContainer = Color(0xFFC7F2DF),
+    onPrimaryContainer = Color(0xFF003824),
+    secondary = Color(0xFF186B52),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE4EDFF),
-    onSecondaryContainer = Color(0xFF102E66),
-    tertiary = Color(0xFF0F4DB8),
+    secondaryContainer = Color(0xFFD9F0E6),
+    onSecondaryContainer = Color(0xFF0B2E22),
+    tertiary = Color(0xFF8A6410),
     onTertiary = Color.White,
-    background = Color(0xFFF5F8FF),
-    onBackground = Color(0xFF101B31),
-    surface = Color.White,
-    onSurface = Color(0xFF101B31),
-    surfaceVariant = Color(0xFFEAF1FF),
-    onSurfaceVariant = Color(0xFF52627A),
-    outline = Color(0xFFB8C8E2),
-    outlineVariant = Color(0xFFD9E4F4),
+    tertiaryContainer = Color(0xFFFFE9C9),
+    onTertiaryContainer = Color(0xFF2C1A00),
+    background = Color(0xFFFBF8F1),
+    onBackground = Color(0xFF191C1A),
+    surface = Color(0xFFFFFDF9),
+    onSurface = Color(0xFF191C1A),
+    surfaceVariant = Color(0xFFEFF1EA),
+    onSurfaceVariant = Color(0xFF555B54),
+    outline = Color(0xFFC3C8BF),
+    outlineVariant = Color(0xFFE3E6DE),
     error = Color(0xFFCB3348),
     onError = Color.White,
     errorContainer = Color(0xFFFFE5E8),

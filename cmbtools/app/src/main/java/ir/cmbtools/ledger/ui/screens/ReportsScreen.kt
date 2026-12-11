@@ -60,7 +60,7 @@ import ir.cmbtools.ledger.ui.common.StatusPill
 import ir.cmbtools.ledger.ui.theme.AccentAmber
 import ir.cmbtools.ledger.ui.theme.AccentGreen
 import ir.cmbtools.ledger.ui.theme.AccentRed
-import ir.cmbtools.ledger.ui.theme.PrimaryCyan
+import ir.cmbtools.ledger.ui.theme.PrimaryBrand
 import ir.cmbtools.ledger.ui.theme.TextMuted
 import java.time.LocalDate
 
@@ -169,7 +169,7 @@ fun ReportsScreen(vm: AppViewModel, nav: NavHostController) {
             selectedTabIndex = tab,
             edgePadding = 12.dp,
             containerColor = MaterialTheme.colorScheme.surface,
-            contentColor = PrimaryCyan
+            contentColor = PrimaryBrand
         ) {
             listOf("نمای کلی", "همهٔ تراکنش‌ها", "خرید مشتری").forEachIndexed { index, label ->
                 Tab(
@@ -200,7 +200,7 @@ fun ReportsScreen(vm: AppViewModel, nav: NavHostController) {
                             listOf(
                                 ReportMetric("فروش ثبت‌شده", Money.compact(totalInvoiced), AccentAmber, "مجموع فاکتورهای غیرابطال‌شده"),
                                 ReportMetric("کل دریافتی", Money.compact(totalReceived), AccentGreen, "تمام پرداخت‌های ثبت‌شده"),
-                                ReportMetric("مطالبات فعلی", Money.compact(summary.totalReceivableRial), PrimaryCyan, "ماندهٔ دفتر مشتریان"),
+                                ReportMetric("مطالبات فعلی", Money.compact(summary.totalReceivableRial), PrimaryBrand, "ماندهٔ دفتر مشتریان"),
                                 ReportMetric("هزینه‌های ثبت‌شده", Money.compact(totalExpenses), AccentRed),
                                 ReportMetric(
                                     "سود ماه جاری",
@@ -295,7 +295,7 @@ fun ReportsScreen(vm: AppViewModel, nav: NavHostController) {
                     item {
                         MetricGrid(
                             listOf(
-                                ReportMetric("تعداد رویدادها", Money.toPersian(transactions.size.toString()), PrimaryCyan),
+                                ReportMetric("تعداد رویدادها", Money.toPersian(transactions.size.toString()), PrimaryBrand),
                                 ReportMetric("فاکتورها", Money.compact(totalInvoiced), AccentAmber),
                                 ReportMetric("دریافت‌ها", Money.compact(totalReceived), AccentGreen),
                                 ReportMetric("هزینه‌ها", Money.compact(totalExpenses), AccentRed)
@@ -356,7 +356,7 @@ fun ReportsScreen(vm: AppViewModel, nav: NavHostController) {
                                     ReportMetric("خرید / فاکتور", Money.compact(validInvoices.sumOf { it.totalRial }), AccentAmber, "${Money.toPersian(validInvoices.size.toString())} فاکتور"),
                                     ReportMetric("پرداخت‌های ثبت‌شده", Money.compact(customerPayments.sumOf { it.amountRial }), AccentGreen, "${Money.toPersian(customerPayments.size.toString())} پرداخت"),
                                     ReportMetric("ماندهٔ فاکتورها", Money.compact(openBalance), if (openBalance > 0) AccentRed else AccentGreen),
-                                    ReportMetric("اعتبار استفاده‌نشده", Money.compact(customerPayments.sumOf { it.unallocatedRial }), PrimaryCyan)
+                                    ReportMetric("اعتبار استفاده‌نشده", Money.compact(customerPayments.sumOf { it.unallocatedRial }), PrimaryBrand)
                                 )
                             )
                         }
@@ -489,13 +489,13 @@ private fun PurchaseCard(invoice: Invoice, onClick: () -> Unit) {
                     InvoiceStatus.PAID -> AccentGreen
                     InvoiceStatus.PARTIAL -> AccentAmber
                     InvoiceStatus.VOID -> AccentRed
-                    else -> PrimaryCyan
+                    else -> PrimaryBrand
                 })
             }
             Text(invoice.packageName.ifBlank { "فاکتور فروش / سرویس" }, style = MaterialTheme.typography.bodyMedium)
             Text("تاریخ: ${Jalali.formatEpochDay(invoice.issuedAtEpochDay)}", color = TextMuted, style = MaterialTheme.typography.labelMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("کل: ${Money.format(invoice.totalRial)}", fontWeight = FontWeight.SemiBold, color = PrimaryCyan)
+                Text("کل: ${Money.format(invoice.totalRial)}", fontWeight = FontWeight.SemiBold, color = PrimaryBrand)
                 Text("پرداخت: ${Money.format(invoice.paidRial)}", color = AccentGreen)
             }
             if (invoice.remainingRial > 0) Text("مانده: ${Money.format(invoice.remainingRial)}", color = AccentRed)
@@ -515,7 +515,7 @@ private fun PaymentCard(payment: Payment) {
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(Money.format(payment.amountRial), color = AccentGreen, fontWeight = FontWeight.Bold)
-                if (payment.unallocatedRial > 0) Text("اعتبار ${Money.format(payment.unallocatedRial)}", color = PrimaryCyan, style = MaterialTheme.typography.labelMedium)
+                if (payment.unallocatedRial > 0) Text("اعتبار ${Money.format(payment.unallocatedRial)}", color = PrimaryBrand, style = MaterialTheme.typography.labelMedium)
             }
         }
     }

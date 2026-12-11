@@ -1,8 +1,20 @@
 package ir.cmbtools.ledger.ui.common
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,12 +33,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -47,6 +64,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,6 +87,136 @@ fun MoneyText(amountRial: Long, color: Color? = null, bold: Boolean = false, wit
         color = color ?: MaterialTheme.colorScheme.onSurface,
         fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
         style = MaterialTheme.typography.bodyLarge
+    )
+}
+
+/** افکت فشردن دکمه: مقیاس لحظه‌ای نرم — حس «زنده» بودن رابط */
+@Composable
+fun Modifier.pressScale(interactionSource: MutableInteractionSource): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.95f else 1f,
+        animationSpec = tween(durationMillis = 130),
+        label = "pressScale"
+    )
+    return graphicsLayer(scaleX = scale, scaleY = scale)
+}
+
+/** اندازهٔ استاندارد دکمه‌های اپ — ارتفاع، گردی و فاصلهٔ یکسان */
+object AppButtonDefaults {
+    val Height = 50.dp
+    val HeightCompact = 44.dp
+    val Corner = 16.dp
+}
+
+enum class AppButtonStyle { PRIMARY, TONAL, OUTLINE, TEXT }
+
+/**
+ * دکمهٔ یکپارچهٔ اپ: همهٔ دکمه‌ها ارتفاع/گردی/فونت یکسان دارند و هنگام فشردن
+ * مقیاس می‌شوند. `fullWidth` برای دکمه‌های پایین دیالوگ و فرم‌ها.
+ */
+@Composable
+fun AppButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    style: AppButtonStyle = AppButtonStyle.PRIMARY,
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+    fullWidth: Boolean = false,
+    height: Dp = AppButtonDefaults.Height
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(AppButtonDefaults.Corner)
+    val sizing = Modifier
+        .height(height)
+        .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
+        .pressScale(interaction)
+    val content: @Composable RowScope.() -> Unit = {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(
+            text,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+    when (style) {
+        AppButtonStyle.PRIMARY -> Button(
+            onClick = onClick,
+            modifier = modifier.then(sizing),
+            enabled = enabled,
+            shape = shape,
+            interactionSource = interaction,
+            colors = ButtonDefaults.buttonColors(),
+            content = content
+        )
+        AppButtonStyle.TONAL -> Button(
+            onClick = onClick,
+            modifier = modifier.then(sizing),
+            enabled = enabled,
+            shape = shape,
+            interactionSource = interaction,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            ),
+            content = content
+        )
+        AppButtonStyle.OUTLINE -> OutlinedButton(
+            onClick = onClick,
+            modifier = modifier.then(sizing),
+            enabled = enabled,
+            shape = shape,
+            interactionSource = interaction,
+            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = MaterialTheme.colorScheme.primary
+            ),
+            content = content
+        )
+        AppButtonStyle.TEXT -> TextButton(
+            onClick = onClick,
+            modifier = modifier.then(sizing),
+            enabled = enabled,
+            shape = shape,
+            interactionSource = interaction,
+            colors = ButtonDefaults.textButtonColors(
+                contentColor = MaterialTheme.colorScheme.primary
+            ),
+            content = content
+        )
+    }
+}
+
+/** نسخهٔ عددی StatCard با شمارش متحرک (از صفر تا مقدار نهایی) */
+@Composable
+fun StatCard(
+    title: String,
+    value: Long,
+    modifier: Modifier = Modifier,
+    accent: Color = MaterialTheme.colorScheme.primary,
+    subtitle: String? = null,
+    onClick: (() -> Unit)? = null,
+    format: (Long) -> String = { Money.compact(it) }
+) {
+    val animated = remember { Animatable(0f) }
+    LaunchedEffect(value) {
+        animated.animateTo(
+            targetValue = value.toFloat(),
+            animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing)
+        )
+    }
+    StatCard(
+        title = title,
+        value = format(animated.value.toLong()),
+        modifier = modifier,
+        accent = accent,
+        subtitle = subtitle,
+        onClick = onClick
     )
 }
 
@@ -149,13 +299,48 @@ fun SectionCard(
 }
 
 @Composable
-fun EmptyState(text: String, hint: String? = null) {
+fun EmptyState(text: String, hint: String? = null, icon: ImageVector? = Icons.Rounded.Inbox) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 36.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        if (icon != null) {
+            // آیکون تنفس‌دار: پالس ملایم برای حس «زنده» بودن حالت خالی
+            val transition = rememberInfiniteTransition(label = "emptyState")
+            val alpha by transition.animateFloat(
+                initialValue = 0.38f,
+                targetValue = 0.85f,
+                animationSpec = infiniteRepeatable(
+                    tween(1_700, easing = FastOutSlowInEasing),
+                    RepeatMode.Reverse
+                ),
+                label = "alpha"
+            )
+            val scale by transition.animateFloat(
+                initialValue = 0.94f,
+                targetValue = 1.06f,
+                animationSpec = infiniteRepeatable(
+                    tween(1_700, easing = FastOutSlowInEasing),
+                    RepeatMode.Reverse
+                ),
+                label = "scale"
+            )
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(46.dp)
+                    .graphicsLayer {
+                        this.alpha = alpha
+                        scaleX = scale
+                        scaleY = scale
+                    },
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+            )
+            Spacer(Modifier.height(10.dp))
+        }
         Text(text, color = TextMuted)
         if (hint != null) {
             Spacer(Modifier.height(6.dp))
@@ -253,7 +438,7 @@ fun <T> DropdownField(
             label = { Text(label) },
             trailingIcon = {
                 Icon(
-                    Icons.Default.KeyboardArrowDown,
+                    Icons.Rounded.KeyboardArrowDown,
                     contentDescription = "باز کردن فهرست",
                     tint = MaterialTheme.colorScheme.primary
                 )
@@ -385,12 +570,23 @@ fun JalaliPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                val safeDay = day.coerceAtMost(31)
-                onPick(Jalali.toGregorian(Jalali.JDate(year, month, safeDay)))
-            }) { Text("تأیید") }
+            AppButton(
+                text = "تأیید",
+                onClick = {
+                    val safeDay = day.coerceAtMost(31)
+                    onPick(Jalali.toGregorian(Jalali.JDate(year, month, safeDay)))
+                },
+                height = AppButtonDefaults.HeightCompact
+            )
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف") } }
+        dismissButton = {
+            AppButton(
+                text = "انصراف",
+                onClick = onDismiss,
+                style = AppButtonStyle.TEXT,
+                height = AppButtonDefaults.HeightCompact
+            )
+        }
     )
 }
 
@@ -406,8 +602,21 @@ fun ConfirmDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text(text) },
-        confirmButton = { TextButton(onClick = onConfirm) { Text(confirmText) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف") } }
+        confirmButton = {
+            AppButton(
+                text = confirmText,
+                onClick = onConfirm,
+                height = AppButtonDefaults.HeightCompact
+            )
+        },
+        dismissButton = {
+            AppButton(
+                text = "انصراف",
+                onClick = onDismiss,
+                style = AppButtonStyle.TEXT,
+                height = AppButtonDefaults.HeightCompact
+            )
+        }
     )
 }
 
@@ -430,16 +639,33 @@ fun statusColor(status: String): Color = when (status) {
     else -> TextMuted
 }
 
+/** گرادیان زمردیِ متحرک سربرگ — نوار نورِ آرام از چپ به راست */
+@Composable
+private fun rememberEmeraldGradient(): Brush {
+    val transition = rememberInfiniteTransition(label = "headerGradient")
+    val shift by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(6_000, LinearEasing)),
+        label = "shift"
+    )
+    val dark = Color(0xFF034D33)
+    val mid = Color(0xFF067647)
+    val light = Color(0xFF10B981)
+    val start = -1_000f + shift * 1_000f
+    return Brush.horizontalGradient(
+        colors = listOf(dark, mid, light, mid, dark),
+        startX = start,
+        endX = start + 2_400f
+    )
+}
+
 @Composable
 fun GradientHeader(title: String, subtitle: String? = null, action: (@Composable () -> Unit)? = null) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                Brush.horizontalGradient(
-                    listOf(Color(0xFF082B68), Color(0xFF155EEF), Color(0xFF2F7BFF))
-                )
-            )
+            .background(rememberEmeraldGradient())
             .padding(horizontal = 18.dp, vertical = 18.dp)
     ) {
         Row(
@@ -477,11 +703,11 @@ fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String =
         onValueChange = onChange,
         modifier = Modifier.fillMaxWidth(),
         placeholder = { Text(placeholder, color = TextMuted) },
-        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextMuted) },
+        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = TextMuted) },
         trailingIcon = {
             if (value.isNotEmpty()) {
                 IconButton(onClick = { onChange("") }) {
-                    Icon(Icons.Default.Close, contentDescription = null, tint = TextMuted)
+                    Icon(Icons.Rounded.Close, contentDescription = null, tint = TextMuted)
                 }
             }
         },
