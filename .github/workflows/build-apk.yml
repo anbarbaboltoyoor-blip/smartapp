@@ -220,10 +220,17 @@ jobs:
             echo '```'
           } > tests.md
           cat tests.md
-          # در صورت شکست تست یا نبود هیچ تستی، گزارش در ایشو ۵ ثبت می‌شود
+          # در صورت شکست تست یا نبود هیچ تستی، گزارش در Issue «گزارش خودکار CI» ثبت می‌شود
           if grep -ql '<failure\|<error' app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null \
              || [ "${total:-0}" -lt 15 ]; then
-            gh issue comment 5 --body-file tests.md || true
+            NUM=$(gh issue list --state all --limit 200 --json number,title \
+              --jq '[.[] | select(.title == "گزارش خودکار CI")][0].number // empty')
+            if [ -z "$NUM" ]; then
+              NUM=$(gh issue create --title "گزارش خودکار CI" \
+                --body "گزارش خودکار ساخت و تست تیزنت؛ هر اجرا اینجا کامنت می‌دهد." \
+                | sed 's|.*/||')
+            fi
+            gh issue comment "$NUM" --body-file tests.md || true
           fi
 
       - name: انتشار APK در Releases (لینک دانلود ساده)
@@ -302,4 +309,11 @@ jobs:
             echo '```'
           } > error-report.md
           wc -c error-report.md
-          gh issue comment 5 --body-file error-report.md || true
+          NUM=$(gh issue list --state all --limit 200 --json number,title \
+            --jq '[.[] | select(.title == "گزارش خودکار CI")][0].number // empty')
+          if [ -z "$NUM" ]; then
+            NUM=$(gh issue create --title "گزارش خودکار CI" \
+              --body "گزارش خودکار ساخت و تست تیزنت؛ هر اجرا اینجا کامنت می‌دهد." \
+              | sed 's|.*/||')
+          fi
+          gh issue comment "$NUM" --body-file error-report.md || true
