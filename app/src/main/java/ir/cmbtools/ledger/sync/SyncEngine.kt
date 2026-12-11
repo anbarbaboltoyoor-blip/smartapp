@@ -556,7 +556,7 @@ class SyncEngine(
         val lastWarnedAtByCustomer = openInvoices
             .filter { it.overdueWarnedAtMillis > 0L }
             .groupingBy { it.customerId }
-            .reduce { _, acc, inv -> maxOf(acc, inv.overdueWarnedAtMillis) }
+            .reduce { _, acc, inv -> maxOf(acc.overdueWarnedAtMillis, inv.overdueWarnedAtMillis) }
         val warnedCustomerIds = mutableSetOf<Long>()
         for (invoice in openInvoices) {
             if (invoice.panelUserUuid.isBlank()) continue
