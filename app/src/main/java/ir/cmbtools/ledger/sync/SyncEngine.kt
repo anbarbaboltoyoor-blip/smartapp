@@ -553,10 +553,15 @@ class SyncEngine(
         // ۲) هشدار و غیرفعال‌سازی بر اساس فاکتورهای باز
         val openInvoices = invoiceDao.allOpen()
         // آخرین هشدار هر مشتری: چند فاکتور بازِ همزمان → فقط یک پیامک هشدار
-        val lastWarnedAtByCustomer = openInvoices
-            .filter { it.overdueWarnedAtMillis > 0L }
-            .groupingBy { it.customerId }
-            .reduce { _, acc, inv -> maxOf(acc.overdueWarnedAtMillis, inv.overdueWarnedAtMillis) }
+        val lastWarnedAtByCustomer = mutableMapOf<Long, Long>()
+        for (inv in openInvoices) {
+            if (inv.overdueWarnedAtMillis > 0L) {
+                val current = lastWarnedAtByCustomer[inv.customerId] ?: 0L
+                if (inv.overdueWarnedAtMillis > current) {
+                    lastWarnedAtByCustomer[inv.customerId] = inv.overdueWarnedAtMillis
+                }
+            }
+        }
         val warnedCustomerIds = mutableSetOf<Long>()
         for (invoice in openInvoices) {
             if (invoice.panelUserUuid.isBlank()) continue
