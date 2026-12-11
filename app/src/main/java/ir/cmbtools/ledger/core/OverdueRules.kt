@@ -49,6 +49,20 @@ object OverdueRules {
         warnedAtMillis > 0L && nowMillis - warnedAtMillis >= DISABLE_AFTER_MILLIS
 
     /**
+     * پیامک هشدارِ تکراری: مشتری در پنجرهٔ ۲۴ ساعت اخیر هشداری گرفته است.
+     * (هر مشتری در هر موج فقط یک پیامک، هرچند چند فاکتور باز همزمان داشته باشد.)
+     */
+    fun duplicateWarning(recentWarnedAtMillis: Long, nowMillis: Long): Boolean =
+        recentWarnedAtMillis > 0L && nowMillis - recentWarnedAtMillis < WARN_AFTER_MILLIS
+
+    /**
+     * وقتی پیامک هشدار برای مشتری خاموش است: غیرفعال‌سازی ۴۸ ساعت پس از آغاز چرخه
+     * (۲۴ ساعتِ هشدار + ۲۴ ساعتِ مهلت) تا زمان‌بندیِ قبلیِ قاعده حفظ شود.
+     */
+    fun disableWithoutWarningDue(baseMillis: Long, nowMillis: Long): Boolean =
+        nowMillis - baseMillis >= WARN_AFTER_MILLIS + DISABLE_AFTER_MILLIS
+
+    /**
      * آیا پرداختِ تازه باید چرخه را از نو آغاز کند؟
      * (پرداختِ جدیدتر از آغاز چرخهٔ فعلی → شمارش از لحظهٔ پرداخت، هشدار پاک می‌شود.)
      */

@@ -207,6 +207,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---------------------------------------------------------------- مشتری
 
+    /** هشدار و قطع عدم واریزی — برای هر مشتری جداگانه روشن/خاموش می‌شود */
+    fun setCustomerOverduePolicy(
+        customerId: Long,
+        warnEnabled: Boolean,
+        disableEnabled: Boolean
+    ) = viewModelScope.launch {
+        runCatching {
+            val existing = c.customers.get(customerId) ?: error("مشتری پیدا نشد")
+            c.customers.update(
+                existing.copy(
+                    overdueWarnEnabled = warnEnabled,
+                    overdueDisableEnabled = disableEnabled
+                )
+            )
+            report("تنظیمات هشدار و قطع عدم واریزی ذخیره شد")
+        }.onFailure { failure(it.message ?: "ذخیره تنظیمات ناموفق") }
+    }
+
     fun saveCustomer(
         id: Long,
         name: String,

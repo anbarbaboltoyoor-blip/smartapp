@@ -19,6 +19,10 @@ data class Customer(
     /** سقف اعتبار (ریال). صفر = بدون سقف */
     val creditLimitRial: Long = 0,
     val archived: Boolean = false,
+    /** پیامک هشدار عدم واریزی (ساعت ۲۴) برای این مشتری ارسال شود */
+    val overdueWarnEnabled: Boolean = true,
+    /** قطع خودکار اکانت پنل به دلیل عدم واریزی برای این مشتری فعال باشد */
+    val overdueDisableEnabled: Boolean = true,
     val createdAt: Long = System.currentTimeMillis()
 )
 
