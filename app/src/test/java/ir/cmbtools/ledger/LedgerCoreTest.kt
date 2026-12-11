@@ -615,7 +615,11 @@ class InvoiceTemplateTest {
             AppSettings(), invoice(prevBalance = 0), customer, emptyList(), ""
         )
         assertFalse(defaultTemplate.contains("مانده قبلی"))
-        assertFalse(defaultTemplate.contains("۰ ریال"))
+        // مبلغ صفر نباید «۰ ریال» باشد؛ مرز رقم جلوی شمارش صفرِ درون مبالغ بزرگ را می‌گیرد
+        assertFalse(
+            "مبلغ صفر نباید در پیامک باشد: $defaultTemplate",
+            Regex("(^|[^۰-۹])۰ ریال").containsMatchIn(defaultTemplate)
+        )
 
         // قالبِ صریحِ {prevBalance} هم باید خالی شود، نه «۰ ریال»
         val explicit = AppSettings().copy(
@@ -623,7 +627,11 @@ class InvoiceTemplateTest {
         )
         val body = SmsTemplate.render(explicit, invoice(prevBalance = 0), customer, emptyList(), "")
         assertFalse("ماندهٔ صفر نباید خط «مانده قبلی» بسازد: $body", body.contains("مانده قبلی"))
-        assertFalse(body.contains("۰ ریال"))
+        assertTrue("مکان‌نگار خالی باید بین جداکننده‌ها بماند: $body", body.contains(" /  / "))
+        assertFalse(
+            "مبلغ صفر نباید در پیامک صریح باشد: $body",
+            Regex("(^|[^۰-۹])۰ ریال").containsMatchIn(body)
+        )
     }
 
     @Test
