@@ -1,0 +1,305 @@
+name: ساخت APK تیزنت
+
+# ساخت خودکار APK روی سرورهای گیت‌هاب (بدون نیاز به Android Studio روی کامپیوتر شما)
+# اجرا: تب Actions → Build APK → Run workflow
+# خروجی: پایین همان اجرا → بخش Artifacts → hazine-daftar-apk
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - 'arena/**'
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+
+permissions:
+  contents: write
+  issues: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: دریافت کد
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: خواندن شمارهٔ نسخه
+        id: ver
+        run: |
+          NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -1)
+          CODE=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts | head -1)
+          echo "name=${NAME:-unknown}" >> "$GITHUB_OUTPUT"
+          echo "code=${CODE:-0}" >> "$GITHUB_OUTPUT"
+          echo "نسخه: ${NAME} (کد ${CODE})"
+
+      - name: نصب Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # روی ماشین‌های گیت‌هاب، Android SDK از قبل نصب است؛ فقط مسیر را ست می‌کنیم
+      # و اگر پلتفرم ۳۴ نبود، نصبش می‌کنیم (بدون اکشن خارجی، چون گاهی خطا می‌دهد).
+      - name: آماده‌سازی Android SDK
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then SDK=/usr/local/lib/android/sdk; fi
+          echo "SDK=$SDK"
+          echo "sdk.dir=$SDK" > local.properties
+          SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMGR" ] && [ ! -d "$SDK/platforms/android-34" ]; then
+            yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+            yes | "$SDKMGR" "platforms;android-34" "build-tools;34.0.0" || true
+          fi
+          ls "$SDK/platforms" || true
+
+      - name: کش Gradle (سرعت بیلدهای بعدی)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-v2-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', '**/*.gradle.kts') }}
+          restore-keys: gradle-v2-${{ runner.os }}-
+
+      # کلید خصوصی فقط از GitHub Actions Secrets خوانده می‌شود؛ هرگز در مخزن یا cache ذخیره نشود.
+      - name: آماده‌سازی کلید دائمی امضای انتشار از Secrets
+        if: github.ref == 'refs/heads/main'
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          configured=0
+          for name in ANDROID_RELEASE_KEYSTORE_BASE64 ANDROID_RELEASE_STORE_PASSWORD ANDROID_RELEASE_KEY_ALIAS ANDROID_RELEASE_KEY_PASSWORD; do
+            if [ -n "${!name}" ]; then configured=$((configured + 1)); fi
+          done
+          if [ "$configured" -eq 0 ]; then
+            echo "هشدار: کلید پایدار تنظیم نشده؛ این ساخت با کلید debug موقت امضا می‌شود."
+            exit 0
+          fi
+          if [ "$configured" -ne 4 ]; then
+            echo "e: فقط بخشی از Secrets امضا تنظیم شده‌اند؛ برای جلوگیری از APK ناسازگار بیلد متوقف شد."
+            exit 1
+          fi
+          KEYSTORE="$RUNNER_TEMP/cmbtools-release.p12"
+          printf '%s' "$ANDROID_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          test -s "$KEYSTORE"
+          keytool -list -keystore "$KEYSTORE" -storetype PKCS12 \
+            -storepass "$ANDROID_RELEASE_STORE_PASSWORD" -alias "$ANDROID_RELEASE_KEY_ALIAS" >/dev/null
+          {
+            echo "ANDROID_RELEASE_KEYSTORE_PATH=$KEYSTORE"
+            echo "ANDROID_RELEASE_STORE_PASSWORD=$ANDROID_RELEASE_STORE_PASSWORD"
+            echo "ANDROID_RELEASE_KEY_ALIAS=$ANDROID_RELEASE_KEY_ALIAS"
+            echo "ANDROID_RELEASE_KEY_PASSWORD=$ANDROID_RELEASE_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: اجرایی کردن gradlew
+        run: chmod +x ./gradlew
+
+      - name: بررسی دسترسی مخازن
+        run: |
+          check() {
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 25 "$1" 2>/dev/null || echo ERR)
+            echo "- $code  $1"
+          }
+          {
+            echo "### دسترسی مخازن از رانر"
+            check "https://maven.aliyun.com/repository/google/com/android/application/com.android.application.gradle.plugin/8.5.2/com.android.application.gradle.plugin-8.5.2.pom"
+            check "https://maven.aliyun.com/repository/gradle-plugin/com/google/devtools/ksp/com.google.devtools.ksp.gradle.plugin/2.0.20-1.0.25/com.google.devtools.ksp.gradle.plugin-2.0.20-1.0.25.pom"
+            check "https://repo.huaweicloud.com/repository/maven/com/google/devtools/ksp/com.google.devtools.ksp.gradle.plugin/2.0.20-1.0.25/com.google.devtools.ksp.gradle.plugin-2.0.20-1.0.25.pom"
+            check "https://repo1.maven.org/maven2/com/google/devtools/ksp/com.google.devtools.ksp.gradle.plugin/2.0.20-1.0.25/com.google.devtools.ksp.gradle.plugin-2.0.20-1.0.25.pom"
+            check "https://plugins.gradle.org/m2/com/google/devtools/ksp/com.google.devtools.ksp.gradle.plugin/2.0.20-1.0.25/com.google.devtools.ksp.gradle.plugin-2.0.20-1.0.25.pom"
+          } | tee net.txt
+
+      # اگر تستی شکست بخورد، بیلد متوقف می‌شود تا نسخهٔ ناسالم منتشر نشود.
+      - name: تست‌های واحد
+        id: tests
+        run: |
+          set -o pipefail
+          ./gradlew testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee test.log
+
+      - name: ساخت APK
+        id: apk
+        run: |
+          set -o pipefail
+          ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: بررسی ثبات گواهی امضای APK
+        if: github.ref == 'refs/heads/main'
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ANDROID_RELEASE_KEYSTORE_BASE64" ]; then
+            echo "بررسی تطبیق با کلید پایدار رد شد؛ APK با debug key موقت ساخته شده است."
+            exit 0
+          fi
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$SDK/build-tools/34.0.0/apksigner"
+          APK=app/build/outputs/apk/release/app-release.apk
+          KEYSTORE="$RUNNER_TEMP/cmbtools-release.p12"
+          expected=$(keytool -exportcert -alias "$RELEASE_KEY_ALIAS" -keystore "$KEYSTORE" \
+            -storetype PKCS12 -storepass "$RELEASE_STORE_PASSWORD" | sha256sum | awk '{print $1}')
+          actual=$("$APKSIGNER" verify --print-certs "$APK" \
+            | sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p' \
+            | tr -d ':' | tr '[:upper:]' '[:lower:]' | sort | paste -sd ',' -)
+          echo "گواهی مورد انتظار: $expected"
+          echo "گواهی APK ساخته‌شده: $actual"
+          if [ "$actual" != "$expected" ]; then
+            echo "e: APK با کلید ثابت انتشار امضا نشده است" | tee -a build.log
+            exit 1
+          fi
+          echo "گواهی APK با کلید پایدار انتشار یکسان است."
+
+      - name: بررسی ایمنی برنامه (Lint)
+        id: lint
+        run: |
+          set -o pipefail
+          ./gradlew lintRelease --no-daemon --stacktrace 2>&1 | tee lint.log
+
+      - name: بررسی امضا و نصب‌پذیری APK
+        id: verify
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$SDK/build-tools/34.0.0/apksigner"
+          AAPT="$SDK/build-tools/34.0.0/aapt"
+          test -s "$APK"
+          "$SDK/build-tools/34.0.0/zipalign" -c -v 4 "$APK"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          BADGING=$("$AAPT" dump badging "$APK")
+          echo "$BADGING" | grep -E "^package: name='ir.cmbtools.ledger'|^sdkVersion:|^targetSdkVersion:"
+          if echo "$BADGING" | grep -q '^application-debuggable'; then
+            echo "Refusing to publish a debuggable APK" >&2
+            exit 1
+          fi
+
+      - name: آپلود APK
+        if: steps.apk.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tiznet-apk-${{ steps.ver.outputs.name }}
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: خلاصهٔ تست‌ها
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "### نتیجهٔ تست‌های واحد — اجرا ${GITHUB_RUN_ID}"
+            echo '```'
+            if ls app/build/test-results/testDebugUnitTest/*.xml >/dev/null 2>&1; then
+              grep -hoE 'tests="[0-9]+" skipped="[0-9]+" failures="[0-9]+" errors="[0-9]+"' \
+                app/build/test-results/testDebugUnitTest/*.xml | head -30
+              total=$(grep -hoE 'tests="[0-9]+"' app/build/test-results/testDebugUnitTest/*.xml \
+                | grep -oE '[0-9]+' | awk '{s+=$1} END {print s+0}')
+              echo "مجموع تست‌های اجراشده: $total"
+              grep -h -B 2 -A 6 '<failure\|<error' app/build/test-results/testDebugUnitTest/*.xml | head -60 || true
+            else
+              echo "گزارش تست پیدا نشد"
+              total=0
+            fi
+            echo '```'
+          } > tests.md
+          cat tests.md
+          # در صورت شکست تست یا نبود هیچ تستی، گزارش در ایشو ۵ ثبت می‌شود
+          if grep -ql '<failure\|<error' app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null \
+             || [ "${total:-0}" -lt 15 ]; then
+            gh issue comment 5 --body-file tests.md || true
+          fi
+
+      - name: انتشار APK در Releases (لینک دانلود ساده)
+        if: success() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STABLE_SIGNING_CONFIGURED: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 != '' }}
+        run: |
+          VERSION="${{ steps.ver.outputs.name }}"
+          CODE="${{ steps.ver.outputs.code }}"
+          if gh release list --json tagName --limit 100 \
+              | jq -e --arg prefix "v${VERSION}-" 'any(.[]; .tagName | startswith($prefix))' >/dev/null; then
+            echo "برای نسخهٔ ${VERSION} قبلاً release ساخته شده؛ از انتشار APK تکراری خودداری شد."
+            exit 0
+          fi
+          cp app/build/outputs/apk/release/app-release.apk "tiznet-${VERSION}.apk"
+          if [ "$STABLE_SIGNING_CONFIGURED" != "true" ]; then
+            NOTES="این APK با کلید موقت debug امضا شده است. پیش از نصب از داخل برنامه پشتیبان کامل JSON بگیرید، برنامهٔ فعلی را حذف کنید، APK را نصب و پشتیبان را بازیابی کنید. به‌دلیل موقت‌بودن کلید، برای هر نسخهٔ بعدی نیز باید همین مراحل حذف و نصب مجدد تکرار شود."
+          elif [ "$CODE" -eq 40 ]; then
+            NOTES="نسخهٔ انتقال یک‌باره به کلید دائمی جدید. این APK روی نسخهٔ قبلی به‌روزرسانی نمی‌شود: از داده‌ها پشتیبان بگیرید، برنامهٔ فعلی را حذف کنید، APK را نصب و پشتیبان را بازیابی کنید. نسخه‌های بعدی با همین کلید قابل به‌روزرسانی هستند."
+          else
+            NOTES="نسخهٔ ${VERSION} با کلید دائمی؛ روی نسخهٔ دارای همین کلید به‌روزرسانی می‌شود. برای احتیاط پیش از به‌روزرسانی یک پشتیبان کامل JSON بگیرید."
+          fi
+          gh release create "v${VERSION}-${GITHUB_RUN_NUMBER}" \
+            "tiznet-${VERSION}.apk" \
+            --title "تیزنت نسخهٔ ${VERSION} (کد ${CODE} — ساخت ${GITHUB_RUN_NUMBER})" \
+            --notes "$NOTES" \
+            --latest || true
+
+      - name: آپلود گزارش تست‌ها
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: test-reports
+          path: |
+            app/build/reports/tests/**
+            test.log
+            build.log
+            lint.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # در صورت خطا، خلاصهٔ خطاها را در ایشو شمارهٔ ۵ می‌نویسیم تا قابل خواندن باشد
+      # (لاگ خام Actions از این محیط در دسترس نیست و این راه، جایگزین آن است).
+      - name: ثبت خطا برای بررسی
+        if: failure() || steps.tests.outcome == 'failure' || steps.apk.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "### گزارش بیلد — اجرا ${GITHUB_RUN_ID}"
+            echo ""
+            echo "#### خطاهای کامپایل کاتلین (\`e:\`)"
+            echo '```'
+            grep -E '^e: ' build.log test.log 2>/dev/null | head -80 || echo "(هیچ)"
+            echo '```'
+            echo ""
+            echo "#### خطاهای Gradle / Android / Lint"
+            echo '```'
+            grep -Ei 'error:|Error:|Could not|Unresolved|Caused by|fatal|^.*\berror\b' build.log lint.log 2>/dev/null | head -60 || echo "(هیچ)"
+            echo '```'
+            echo ""
+            echo "#### بخش «What went wrong»"
+            echo '```'
+            grep -A 25 -E 'What went wrong|FAILURE: Build failed' build.log lint.log 2>/dev/null | head -90 || echo "(هیچ)"
+            echo '```'
+            echo ""
+            echo "#### دسترسی مخازن"
+            echo '```'
+            cat net.txt 2>/dev/null || echo "(هیچ)"
+            echo '```'
+            echo ""
+            echo "#### نتیجهٔ تست‌ها"
+            echo '```'
+            grep -E '^e: |tests? completed|FAILED' test.log 2>/dev/null | head -40 || echo "(هیچ)"
+            echo '```'
+          } > error-report.md
+          wc -c error-report.md
+          gh issue comment 5 --body-file error-report.md || true
