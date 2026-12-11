@@ -357,6 +357,61 @@ fun CustomerDetailScreen(vm: AppViewModel, customerId: Long, nav: NavHostControl
                     }
                 }
             }
+            item {
+                SectionCard(title = "هشدار و قطع عدم واریزی") {
+                    val warnEnabled = customer?.overdueWarnEnabled ?: true
+                    val disableEnabled = customer?.overdueDisableEnabled ?: true
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("پیامک هشدار عدم واریزی", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "۲۴ ساعت پس از سررسید فاکتور پرداخت‌نشده، پیامک هشدار ارسال شود",
+                                color = TextMuted,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        androidx.compose.material3.Switch(
+                            checked = warnEnabled,
+                            onCheckedChange = {
+                                vm.setCustomerOverduePolicy(customerId, it, disableEnabled)
+                            }
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("قطع خودکار سرویس", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "با ادامهٔ عدم واریزی، اکانت پنل غیرفعال و پیامک اطلاع ارسال شود",
+                                color = TextMuted,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        androidx.compose.material3.Switch(
+                            checked = disableEnabled,
+                            onCheckedChange = {
+                                vm.setCustomerOverduePolicy(customerId, warnEnabled, it)
+                            }
+                        )
+                    }
+                    if (!disableEnabled) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "قطع خودکار برای این مشتری خاموش است؛ فقط پیامک هشدار ارسال می‌شود.",
+                            color = AccentAmber,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            }
             item { Spacer(Modifier.height(30.dp)) }
         }
     }

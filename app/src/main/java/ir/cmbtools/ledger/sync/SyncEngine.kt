@@ -521,6 +521,8 @@ class SyncEngine(
         var disabled = 0
         var enabledBack = 0
         val now = System.currentTimeMillis()
+        // جلوگیری از پیامک تکراریِ فعال‌سازی مجدد برای مشتریِ چنداکانتی
+        val reEnabledCustomerIds = mutableSetOf<Long>()
 
         // ۱) فعال‌سازی مجدد پس از پرداخت
         for (account in panelDao.allAccounts()) {
@@ -534,7 +536,8 @@ class SyncEngine(
                 )
                 enabledBack++
                 val phone = customerDao.byId(account.customerId)?.phone.orEmpty()
-                if (phone.isNotBlank()) {
+                // چند اکانت از یک مشتری همزمان فعال شوند → فقط یک پیامک
+                if (phone.isNotBlank() && reEnabledCustomerIds.add(account.customerId)) {
                     val sent = smsSender.send(settings, phone, OverdueRules.ENABLED_SMS, customerId = account.customerId)
                     if (!sent.ok) {
                         problems += "${account.name}: پیامک فعال‌سازی مجدد ارسال نشد: ${sent.message}"
@@ -548,7 +551,19 @@ class SyncEngine(
         }
 
         // ۲) هشدار و غیرفعال‌سازی بر اساس فاکتورهای باز
-        for (invoice in invoiceDao.allOpen()) {
+        val openInvoices = invoiceDao.allOpen()
+        // آخرین هشدار هر مشتری: چند فاکتور بازِ همزمان → فقط یک پیامک هشدار
+        val lastWarnedAtByCustomer = mutableMapOf<Long, Long>()
+        for (inv in openInvoices) {
+            if (inv.overdueWarnedAtMillis > 0L) {
+                val current = lastWarnedAtByCustomer[inv.customerId] ?: 0L
+                if (inv.overdueWarnedAtMillis > current) {
+                    lastWarnedAtByCustomer[inv.customerId] = inv.overdueWarnedAtMillis
+                }
+            }
+        }
+        val warnedCustomerIds = mutableSetOf<Long>()
+        for (invoice in openInvoices) {
             if (invoice.panelUserUuid.isBlank()) continue
             if (invoice.status != InvoiceStatus.ISSUED && invoice.status != InvoiceStatus.PARTIAL) continue
             // فاکتور بدون بدهی (مبلغ صفر یا تسویه‌شده با وضعیتِ قدیمی) موضوع غیرفعال‌سازی نیست
@@ -564,10 +579,24 @@ class SyncEngine(
                 continue
             }
 
-            if (OverdueRules.warningDue(base, invoice.overdueWarnedAtMillis, now)) {
-                val phone = customerDao.byId(invoice.customerId)?.phone.orEmpty()
+            val customer = customerDao.byId(invoice.customerId)
+            val phone = customer?.phone.orEmpty()
+            val warnEnabled = customer?.overdueWarnEnabled ?: true
+            val disableEnabled = customer?.overdueDisableEnabled ?: true
+
+            if (warnEnabled && OverdueRules.warningDue(base, invoice.overdueWarnedAtMillis, now)) {
                 if (phone.isBlank()) {
                     // شماره‌ای برای ارسال نیست؛ علامت می‌زنیم تا هر دور دوباره تلاش نشود
+                    invoiceDao.update(invoice.copy(overdueWarnedAtMillis = now))
+                    continue
+                }
+                // مشتریِ همین حالا هشدار گرفته (فاکتور دیگرِ همان مشتری) → پیام تکراری نمی‌رود
+                val recentWarnedAt = maxOf(
+                    lastWarnedAtByCustomer[invoice.customerId] ?: 0L,
+                    if (invoice.customerId in warnedCustomerIds) now else 0L
+                )
+                if (OverdueRules.duplicateWarning(recentWarnedAt, now)) {
+                    // علامت چرخه می‌خورد تا غیرفعال‌سازی به‌موقع بماند، بدون پیامک دوم
                     invoiceDao.update(invoice.copy(overdueWarnedAtMillis = now))
                     continue
                 }
@@ -577,6 +606,7 @@ class SyncEngine(
                 )
                 if (sent.ok) {
                     invoiceDao.update(invoice.copy(overdueWarnedAtMillis = now))
+                    warnedCustomerIds += invoice.customerId
                     warned++
                 } else {
                     problems += "فاکتور ${invoice.number}: پیامک هشدار عدم واریزی ارسال نشد: ${sent.message}"
@@ -584,7 +614,12 @@ class SyncEngine(
                 continue
             }
 
-            if (OverdueRules.disableDue(invoice.overdueWarnedAtMillis, now)) {
+            // هشدار خاموشِ مشتری: غیرفعال‌سازی مستقیماً از ساعت ۴۸ چرخه
+            val dueForDisable = disableEnabled && (
+                OverdueRules.disableDue(invoice.overdueWarnedAtMillis, now) ||
+                    (!warnEnabled && OverdueRules.disableWithoutWarningDue(base, now))
+                )
+            if (dueForDisable) {
                 val account = panelDao.byPanelUuid(invoice.panelUserUuid) ?: continue
                 // فقط اکانتِ روشنِ بدون نشانِ غیرفعالیِ خودکارِ قبلی (کاربر دستی را دست نمی‌زنیم)
                 if (!account.enabled || account.overdueDisabledAtMillis > 0L) continue
@@ -595,7 +630,6 @@ class SyncEngine(
                             .copy(enabled = false, overdueDisabledAtMillis = now)
                     )
                     disabled++
-                    val phone = customerDao.byId(invoice.customerId)?.phone.orEmpty()
                     if (phone.isNotBlank()) {
                         val sent = smsSender.send(
                             settings, phone, OverdueRules.DISABLED_SMS,

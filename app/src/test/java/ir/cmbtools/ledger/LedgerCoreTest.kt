@@ -1374,6 +1374,25 @@ class OverdueRulesTest {
     }
 
     @Test
+    fun duplicate_warning_is_suppressed_per_customer_within_24_hours() {
+        val t0 = 1_760_000_000_000L
+        // مشتری همین حالا هشدار گرفته → پیامک دوم (فاکتور دیگرِ همان مشتری) نمی‌رود
+        assertTrue(OverdueRules.duplicateWarning(t0, t0 + 2 * 3_600_000L))
+        // بعد از پنجرهٔ ۲۴ ساعته، هشدارِ چرخهٔ بعدی آزاد است
+        assertFalse(OverdueRules.duplicateWarning(t0, t0 + 24 * 3_600_000L))
+        // هشدارِ قبلی وجود ندارد → هرگز مانع نیست
+        assertFalse(OverdueRules.duplicateWarning(0L, t0 + 30 * 3_600_000L))
+    }
+
+    @Test
+    fun disable_runs_at_48_hours_when_warning_is_turned_off() {
+        val t0 = 1_760_000_000_000L
+        // هشدار خاموش: تا ۴۷ ساعت صبر، ساعت ۴۸ غیرفعال‌سازی
+        assertFalse(OverdueRules.disableWithoutWarningDue(t0, t0 + 47 * 3_600_000L))
+        assertTrue(OverdueRules.disableWithoutWarningDue(t0, t0 + 48 * 3_600_000L))
+    }
+
+    @Test
     fun sms_texts_are_fixed_persian_messages() {
         assertTrue(OverdueRules.WARNING_SMS.contains("غیرفعال خواهد شد"))
         assertTrue(OverdueRules.WARNING_SMS.contains("۲۴ ساعت"))
