@@ -646,7 +646,7 @@ private fun rememberEmeraldGradient(): Brush {
     val shift by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(6_000, LinearEasing)),
+        animationSpec = infiniteRepeatable(tween(durationMillis = 6_000, easing = LinearEasing)),
         label = "shift"
     )
     val dark = Color(0xFF034D33)

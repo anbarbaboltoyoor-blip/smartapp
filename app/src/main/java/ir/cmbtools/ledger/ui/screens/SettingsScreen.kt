@@ -97,7 +97,7 @@ private fun SyncButton(vm: AppViewModel, modifier: Modifier = Modifier, label: S
     val angle by transition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(900, LinearEasing)),
+        animationSpec = infiniteRepeatable(tween(durationMillis = 900, easing = LinearEasing)),
         label = "angle"
     )
     OutlinedButton(onClick = { vm.syncPanel() }, modifier = modifier) {
