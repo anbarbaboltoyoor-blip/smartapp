@@ -1,0 +1,124 @@
+From d38f83e3e24395f481aa183a630df888eb0a0199 Mon Sep 17 00:00:00 2001
+From: Arena Agent <agent@arena.local>
+Date: Thu, 10 Dec 2026 14:53:29 +0000
+Subject: [PATCH 4/4] =?UTF-8?q?=D8=A2=D9=85=D8=A7=D8=B1=20=D9=81=D8=B1?=
+ =?UTF-8?q?=D9=88=D8=B4=20=D8=AF=D8=A7=D8=B4=D8=A8=D9=88=D8=B1=D8=AF=20?=
+ =?UTF-8?q?=D9=81=D9=82=D8=B7=20=D8=A7=D8=B2=20=D9=81=D8=A7=DA=A9=D8=AA?=
+ =?UTF-8?q?=D9=88=D8=B1=D9=87=D8=A7=DB=8C=20=D8=AB=D8=A8=D8=AA=E2=80=8C?=
+ =?UTF-8?q?=D8=B4=D8=AF=D9=87=20=D9=88=20=D9=85=D9=88=D9=81=D9=82?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- InvoiceStatus.isRegisteredSale: قاعدهٔ واحد (نه پیش‌نویس، نه ابطال‌شده؛
+  حذف‌شده‌ها اصلاً در جدول نیستند)
+- «درآمد این ماه»: قبلاً از جمع پرداخت‌ها بود؛ پرداختِ فاکتورِ حذف‌شده که
+  بعد از حذف بهصورت اعتبار باقی می‌ماند هم فروش حساب می‌شد → اکنون از
+  مبلغ فاکتورهای ثبت‌شدهٔ همان ماه (پرداخت‌شده یا نه)
+- نمودار «فروش ۱۴ روز اخیر» و «آخرین فاکتورها»: فیلتر پیش‌نویس/ابطال با همان قاعده
+- تست: registered_sale_excludes_draft_and_void
+---
+ .../main/java/ir/cmbtools/ledger/core/Money.kt    |  7 +++++++
+ .../cmbtools/ledger/data/ReportingRepository.kt   | 15 ++++++++++-----
+ .../cmbtools/ledger/ui/screens/DashboardScreen.kt |  2 +-
+ .../java/ir/cmbtools/ledger/LedgerCoreTest.kt     | 10 ++++++++++
+ 4 files changed, 28 insertions(+), 6 deletions(-)
+
+diff --git a/app/src/main/java/ir/cmbtools/ledger/core/Money.kt b/app/src/main/java/ir/cmbtools/ledger/core/Money.kt
+index 320ddf2..b7e1a08 100644
+--- a/app/src/main/java/ir/cmbtools/ledger/core/Money.kt
++++ b/app/src/main/java/ir/cmbtools/ledger/core/Money.kt
+@@ -115,6 +115,13 @@ object InvoiceStatus {
+     const val PAID = "PAID"
+     const val VOID = "VOID"
+ 
++    /**
++     * «فاکتور ثبت‌شده و موفق» برای آمار فروش: نه پیش‌نویس، نه ابطال‌شده.
++     * (فاکتورِ حذف‌شده اصلاً ردیفش در جدول نیست و اینجا لحاظ نمی‌شود؛
++     * پرداختِ باقی‌ماندهٔ فاکتورِ حذف‌شده هم نباید در آمار فروش بیاید.)
++     */
++    fun isRegisteredSale(status: String): Boolean = status != DRAFT && status != VOID
++
+     fun label(status: String): String = when (status) {
+         DRAFT -> "پیش‌نویس"
+         ISSUED -> "صادرشده"
+diff --git a/app/src/main/java/ir/cmbtools/ledger/data/ReportingRepository.kt b/app/src/main/java/ir/cmbtools/ledger/data/ReportingRepository.kt
+index a27ebba..98d8637 100644
+--- a/app/src/main/java/ir/cmbtools/ledger/data/ReportingRepository.kt
++++ b/app/src/main/java/ir/cmbtools/ledger/data/ReportingRepository.kt
+@@ -53,11 +53,13 @@ class ReportingRepository(
+             val today = LocalDate.now()
+             val monthStart = startOfJalaliMonth(today)
+             val allInvoices = invoices.between(monthStart.toEpochDay(), today.toEpochDay())
+-            val todayInvoices = allInvoices.filter { it.issuedAtEpochDay == today.toEpochDay() }
+             val monthPayments = payments.between(monthStart.toEpochDay(), today.toEpochDay())
+             val monthExpenses = expenses.between(monthStart.toEpochDay(), today.toEpochDay())
+ 
+-            val revenueMonth = monthPayments.sumOf { it.amountRial }
++            // آمار فروش فقط از فاکتورهای ثبت‌شده و موفق؛ پرداختِ فاکتورِ حذف‌شده
++            // (که بعد از حذف بهصورت اعتبار باقی می‌ماند) نباید فروش حساب شود.
++            val salesInvoices = allInvoices.filter { InvoiceStatus.isRegisteredSale(it.status) }
++            val revenueMonth = salesInvoices.sumOf { it.totalRial }
+             val todayEpochDay = today.toEpochDay()
+             val activeAccountUuids = accounts.asSequence()
+                 .filter {
+@@ -84,7 +86,9 @@ class ReportingRepository(
+                 .count()
+             DashboardSummary(
+                 revenueThisMonthRial = revenueMonth,
+-                revenueTodayRial = todayInvoices.sumOf { it.totalRial },
++                revenueTodayRial = salesInvoices
++                    .filter { it.issuedAtEpochDay == today.toEpochDay() }
++                    .sumOf { it.totalRial },
+                 totalReceivableRial = receivable,
+                 unallocatedCreditRial = monthPayments.sumOf { it.unallocatedRial },
+                 activeAccounts = activeAccountUuids.size,
+@@ -102,8 +106,9 @@ class ReportingRepository(
+             val today = LocalDate.now()
+             (days - 1 downTo 0).map { offset ->
+                 val day = today.minusDays(offset.toLong())
+-                val total = list.filter { it.issuedAtEpochDay == day.toEpochDay() && it.status != InvoiceStatus.VOID }
+-                    .sumOf { it.totalRial }
++                val total = list.filter {
++                    it.issuedAtEpochDay == day.toEpochDay() && InvoiceStatus.isRegisteredSale(it.status)
++                }.sumOf { it.totalRial }
+                 val j = Jalali.fromGregorian(day)
+                 DailyPoint(
+                     epochDay = day.toEpochDay(),
+diff --git a/app/src/main/java/ir/cmbtools/ledger/ui/screens/DashboardScreen.kt b/app/src/main/java/ir/cmbtools/ledger/ui/screens/DashboardScreen.kt
+index f9a3a5a..20c800f 100644
+--- a/app/src/main/java/ir/cmbtools/ledger/ui/screens/DashboardScreen.kt
++++ b/app/src/main/java/ir/cmbtools/ledger/ui/screens/DashboardScreen.kt
+@@ -199,7 +199,7 @@ fun DashboardScreen(vm: AppViewModel, nav: NavHostController) {
+ 
+             item {
+                 SectionCard(title = "آخرین فاکتورها") {
+-                    val recent = invoices.take(6)
++                    val recent = invoices.filter { InvoiceStatus.isRegisteredSale(it.status) }.take(6)
+                     if (recent.isEmpty()) {
+                         EmptyState("هنوز فاکتوری صادر نشده")
+                     } else {
+diff --git a/app/src/test/java/ir/cmbtools/ledger/LedgerCoreTest.kt b/app/src/test/java/ir/cmbtools/ledger/LedgerCoreTest.kt
+index 56e36a7..e1b78f3 100644
+--- a/app/src/test/java/ir/cmbtools/ledger/LedgerCoreTest.kt
++++ b/app/src/test/java/ir/cmbtools/ledger/LedgerCoreTest.kt
+@@ -1355,6 +1355,16 @@ class OverdueRulesTest {
+         assertFalse(OverdueRules.paymentResetsCycle(null, 900L))
+     }
+ 
++    @Test
++    fun registered_sale_excludes_draft_and_void() {
++        // آمار فروش داشبورد: فقط فاکتورهای ثبت‌شده و موفق
++        assertTrue(InvoiceStatus.isRegisteredSale(InvoiceStatus.ISSUED))
++        assertTrue(InvoiceStatus.isRegisteredSale(InvoiceStatus.PARTIAL))
++        assertTrue(InvoiceStatus.isRegisteredSale(InvoiceStatus.PAID))
++        assertFalse(InvoiceStatus.isRegisteredSale(InvoiceStatus.VOID))
++        assertFalse(InvoiceStatus.isRegisteredSale(InvoiceStatus.DRAFT))
++    }
++
+     @Test
+     fun sms_texts_are_fixed_persian_messages() {
+         assertTrue(OverdueRules.WARNING_SMS.contains("غیرفعال خواهد شد"))
+-- 
+2.39.5
+

@@ -1,0 +1,269 @@
+From 4c67a0e0852fe52728bdad29d999cc2403076dbb Mon Sep 17 00:00:00 2001
+From: Arena Agent <agent@arena.local>
+Date: Thu, 10 Dec 2026 14:43:47 +0000
+Subject: [PATCH 2/4] =?UTF-8?q?=D9=85=D8=AD=D8=AF=D9=88=D8=AF=DB=8C=D8=AA?=
+ =?UTF-8?q?=20=DB=B2=DB=B4=20=D8=B3=D8=A7=D8=B9=D8=AA=D9=87=D9=94=20=D8=AA?=
+ =?UTF-8?q?=D9=85=D8=AF=DB=8C=D8=AF=D8=9B=20=D8=AC=D9=84=D9=88=DB=8C=20?=
+ =?UTF-8?q?=D8=B5=D8=AF=D9=88=D8=B1=20=D9=81=D8=A7=DA=A9=D8=AA=D9=88=D8=B1?=
+ =?UTF-8?q?=20=D9=88=20=D9=BE=DB=8C=D8=A7=D9=85=DA=A9=20=D8=AA=DA=A9=D8=B1?=
+ =?UTF-8?q?=D8=A7=D8=B1=DB=8C=20=D8=B1=D8=A7=20=D9=85=DB=8C=E2=80=8C=DA=AF?=
+ =?UTF-8?q?=DB=8C=D8=B1=D8=AF?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- PanelSyncRules: قاعدهٔ خالص renewalCooldownRemainingMillis / renewalCooldownMessage
+  (۲۴ ساعت از آخرین تمدید موفق؛ ساعت عقب‌تر رفته → بازهٔ کامل)
+- فرمان پیامکی «تمدید»: بررسی محدودیت قبل از فاکتور؛ پاسخ فارسی با زمان باقی‌مانده
+- دکمهٔ «تمدید» در اپ: اول تمدید پنل، بعد فاکتور، بعد پیامک —
+  قبلاً در حالت آفلاین فاکتور و پیامک می‌رفت بی‌آنکه تمدیدی شده باشد؛
+  در حالت وصل هم دوباره تمدید و فاکتور می‌خورد (بازسازی دوبارهٔ مشکل)
+- تست: renewal_cooldown_blocks_within_24_hours_and_allows_after
+---
+ .../ir/cmbtools/ledger/core/PanelSyncRules.kt | 48 +++++++++++
+ .../cmbtools/ledger/sms/RenewalSmsCommand.kt  | 11 +++
+ .../ir/cmbtools/ledger/ui/AppViewModel.kt     | 81 +++++++++++++------
+ .../java/ir/cmbtools/ledger/LedgerCoreTest.kt | 31 +++++++
+ 4 files changed, 145 insertions(+), 26 deletions(-)
+
+diff --git a/app/src/main/java/ir/cmbtools/ledger/core/PanelSyncRules.kt b/app/src/main/java/ir/cmbtools/ledger/core/PanelSyncRules.kt
+index 70391d4..0d97117 100644
+--- a/app/src/main/java/ir/cmbtools/ledger/core/PanelSyncRules.kt
++++ b/app/src/main/java/ir/cmbtools/ledger/core/PanelSyncRules.kt
+@@ -148,4 +148,52 @@ object PanelSyncRules {
+         gb > 0 -> "${gb.toInt()} گیگ"
+         else -> "سرویس اینترنت"
+     }
++
++    // ── محدودیت تمدید ────────────────────────────────────────────────────────
++
++    /** بازهٔ حداقلی بین دو تمدید موفق یک اکانت (۲۴ ساعت). */
++    const val RENEWAL_COOLDOWN_MILLIS = 24 * 60 * 60 * 1000L
++
++    /**
++     * چقدر تا پایان بازهٔ محدودیت تمدید مانده است (میلی‌ثانیه).
++     * صفر یعنی محدودیتی در کار نیست (تمدید موفقی ثبت نشده یا بازه تمام شده).
++     * اگر ساعت دستگاه عقب‌تر از زمان تمدید ثبت‌شده رفته باشد، بازهٔ کامل لحاظ می‌شود.
++     */
++    fun renewalCooldownRemainingMillis(
++        lastRenewedAtMillis: Long,
++        nowMillis: Long,
++        cooldownMillis: Long = RENEWAL_COOLDOWN_MILLIS
++    ): Long {
++        if (lastRenewedAtMillis <= 0L) return 0L
++        if (nowMillis <= lastRenewedAtMillis) return cooldownMillis
++        return (cooldownMillis - (nowMillis - lastRenewedAtMillis)).coerceAtLeast(0L)
++    }
++
++    /**
++     * پیام فارسی «محدودیت تمدید» وقتی بازهٔ آخرین تمدید موفق هنوز تمام نشده؛
++     * در غیر این صورت null.
++     *
++     * هم فرمان پیامکی «تمدید» و هم دکمهٔ «تمدید» در اپ قبل از هر کاری این قاعده را
++     * می‌خوانند تا فاکتور/پیامک تکراری صادر نشود و تمدیدِ واقع‌نشده فاکتور نگیرد.
++     */
++    fun renewalCooldownMessage(
++        lastRenewedAtMillis: Long,
++        nowMillis: Long,
++        cooldownMillis: Long = RENEWAL_COOLDOWN_MILLIS
++    ): String? {
++        val remaining = renewalCooldownRemainingMillis(lastRenewedAtMillis, nowMillis, cooldownMillis)
++        if (remaining <= 0L) return null
++        val hours = remaining / 3_600_000L
++        val minutes = (remaining % 3_600_000L) / 60_000L
++        val remainingText = when {
++            hours > 0 && minutes > 0 ->
++                "${Money.toPersian(hours.toString())} ساعت و ${Money.toPersian(minutes.toString())} دقیقه"
++            hours > 0 -> "${Money.toPersian(hours.toString())} ساعت"
++            minutes > 0 -> "${Money.toPersian(minutes.toString())} دقیقه"
++            else -> "کمتر از یک دقیقه"
++        }
++        return "محدودیت تمدید: آخرین تمدید این اکانت " +
++            Jalali.formatDateTime(lastRenewedAtMillis) +
++            " انجام شده است؛ تا $remainingText دیگر امکان تمدید مجدد نیست."
++    }
+ }
+diff --git a/app/src/main/java/ir/cmbtools/ledger/sms/RenewalSmsCommand.kt b/app/src/main/java/ir/cmbtools/ledger/sms/RenewalSmsCommand.kt
+index fb4fc16..ac6c34c 100644
+--- a/app/src/main/java/ir/cmbtools/ledger/sms/RenewalSmsCommand.kt
++++ b/app/src/main/java/ir/cmbtools/ledger/sms/RenewalSmsCommand.kt
+@@ -1,6 +1,7 @@
+ package ir.cmbtools.ledger.sms
+ 
+ import ir.cmbtools.ledger.billing.AutoBilling
++import ir.cmbtools.ledger.core.PanelSyncRules
+ import ir.cmbtools.ledger.core.Prefs
+ import ir.cmbtools.ledger.data.PanelDao
+ import ir.cmbtools.ledger.panel.PanelService
+@@ -52,6 +53,16 @@ class RenewalSmsCommandProcessor(
+         )
+         if (account.days <= 0) return Result(false, "فرمان تمدید رد شد: مدت بستهٔ فعلی اکانت مشخص نیست")
+ 
++        // محدودیت ۲۴ ساعتهٔ تمدید — همان قاعدهٔ دکمهٔ «تمدید» در اپ.
++        // جلوی صدور فاکتور و پیامک تکراری وقتی تمدید قبلی هنوز تازه است را می‌گیرد.
++        val cooldownMessage = PanelSyncRules.renewalCooldownMessage(
++            lastRenewedAtMillis = account.lastRenewedAtMillis,
++            nowMillis = System.currentTimeMillis()
++        )
++        if (cooldownMessage != null) {
++            return Result(false, "فرمان تمدید رد شد: $cooldownMessage")
++        }
++
+         val price = billing.priceFor(command.gb, account.days)
+             ?: return Result(false, "فرمان تمدید رد شد: برای ${command.gb} گیگ / ${account.days} روز قیمت تعریف نشده است")
+         if (price.priceRial <= 0L) {
+diff --git a/app/src/main/java/ir/cmbtools/ledger/ui/AppViewModel.kt b/app/src/main/java/ir/cmbtools/ledger/ui/AppViewModel.kt
+index 2e7018d..d290221 100644
+--- a/app/src/main/java/ir/cmbtools/ledger/ui/AppViewModel.kt
++++ b/app/src/main/java/ir/cmbtools/ledger/ui/AppViewModel.kt
+@@ -440,8 +440,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
+     ) = viewModelScope.launch {
+         _busy.value = true
+         var result = ActionResult(false)
++        var renewed = false
+         try {
+             val packageLabel = description.ifBlank { "تمدید سرویس" }
++
++            // محدودیت ۲۴ ساعتهٔ تمدید — اگر تمدید قبلی این اکانت هنوز بازه‌اش تمام نشده،
++            // نه فاکتوری صادر می‌شود و نه پیامکی ارسال می‌شود.
++            val existingAccount = c.panelDao2().byPanelUuid(panelUuid)
++            val cooldownMessage = ir.cmbtools.ledger.core.PanelSyncRules.renewalCooldownMessage(
++                lastRenewedAtMillis = existingAccount?.lastRenewedAtMillis ?: 0L,
++                nowMillis = System.currentTimeMillis()
++            )
++            if (cooldownMessage != null) {
++                result = ActionResult(false, cooldownMessage)
++                failure(cooldownMessage)
++                return@launch
++            }
++
++            // اول تمدید واقعی در پنل؛ فقط در صورت موفقیت، فاکتور صادر و پیامک ارسال می‌شود.
++            // (قبلاً فاکتور قبل از پنل ساخته می‌شد و در حالت آفلاین هم پیامک فاکتور می‌رفت.)
++            val provision = c.panelService.renew(panelUuid, gb, days)
++            renewed = true
++
+             val invoiceId = c.invoices.create(
+                 customerId = customerId,
+                 lines = listOf(
+@@ -458,33 +478,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
+                 cardNumber = settings.value.paymentCardNumber,
+                 kind = InvoiceKind.RENEW
+             )
+-            result = ActionResult(true, "فاکتور تمدید صادر شد", invoiceId)
+-            try {
+-                val provision = c.panelService.renew(panelUuid, gb, days)
+-                c.invoices.setPanelInfo(
+-                    invoiceId,
+-                    provision.uuid,
+-                    1,
+-                    provision.subscriptionUrl
+-                )
+-                c.panelService.markRenewalInvoiced(panelUuid)
++            c.invoices.setPanelInfo(
++                invoiceId,
++                provision.uuid,
++                1,
++                provision.subscriptionUrl
++            )
++            c.panelService.markRenewalInvoiced(panelUuid)
++            result = ActionResult(
++                true,
++                "تمدید انجام شد — حجم و روز ریست شد (${provision.expireInDays} روز باقی‌مانده)",
++                invoiceId,
++                provision.subscriptionUrl
++            )
++            val adminReport = c.billing.sendRenewalReport(
++                customerId = customerId,
++                packageName = packageLabel,
++                gb = gb,
++                days = days
++            )
++            if (adminReport != null && !adminReport.ok) {
+                 result = result.copy(
+-                    message = "تمدید انجام شد — حجم و روز ریست شد (${provision.expireInDays} روز باقی‌مانده)",
+-                    subscriptionUrl = provision.subscriptionUrl
+-                )
+-                val adminReport = c.billing.sendRenewalReport(
+-                    customerId = customerId,
+-                    packageName = packageLabel,
+-                    gb = gb,
+-                    days = days
++                    message = result.message + " | پیامک گزارش تمدید برای مدیر ارسال نشد: ${adminReport.message}"
+                 )
+-                if (adminReport != null && !adminReport.ok) {
+-                    result = result.copy(
+-                        message = result.message + " | پیامک گزارش تمدید برای مدیر ارسال نشد: ${adminReport.message}"
+-                    )
+-                }
+-            } catch (e: Exception) {
+-                result = result.copy(message = "فاکتور صادر شد، اما تمدید پنل ناموفق بود: ${e.message ?: "خطای نامشخص"}")
+             }
+             if (sendSms) {
+                 val smsResult = sendInvoiceSmsInternal(invoiceId)
+@@ -492,7 +508,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
+             }
+             success(result.message)
+         } catch (e: Exception) {
+-            result = ActionResult(false, e.message ?: "خطای تمدید")
++            result = if (renewed) {
++                // تمدید در پنل انجام شده ولی فاکتور ساخته نشد؛ نشانگر lastRenewedAtMillis
++                // به‌روز شده و همگام‌سازی بعدی (pendingRenewal) خودش فاکتور را صادر می‌کند.
++                ActionResult(
++                    false,
++                    "تمدید در پنل انجام شد، اما صدور فاکتور ناموفق بود: ${e.message ?: "خطای نامشخص"}" +
++                        " | در همگام‌سازی بعدی، فاکتور این تمدید خودکار صادر می‌شود"
++                )
++            } else {
++                ActionResult(
++                    false,
++                    "تمدید پنل انجام نشد؛ فاکتوری صادر نشد و پیامکی ارسال نشد: ${e.message ?: "خطای پنل یا شبکه"}"
++                )
++            }
+             failure(result.message)
+         } finally {
+             _busy.value = false
+diff --git a/app/src/test/java/ir/cmbtools/ledger/LedgerCoreTest.kt b/app/src/test/java/ir/cmbtools/ledger/LedgerCoreTest.kt
+index 08c0a15..ea97248 100644
+--- a/app/src/test/java/ir/cmbtools/ledger/LedgerCoreTest.kt
++++ b/app/src/test/java/ir/cmbtools/ledger/LedgerCoreTest.kt
+@@ -493,6 +493,37 @@ class PanelSyncRulesTest {
+         assertEquals("30 گیگ", PanelSyncRules.packageLabel("", 30.0, 0))
+         assertEquals("سرویس اینترنت", PanelSyncRules.packageLabel("", 0.0, 0))
+     }
++
++    @Test
++    fun renewal_cooldown_blocks_within_24_hours_and_allows_after() {
++        val now = 1_760_000_000_000L
++
++        // بدون تمدید موفق قبلی → هیچ محدودیتی نیست
++        assertNull(PanelSyncRules.renewalCooldownMessage(0L, now))
++        assertEquals(0L, PanelSyncRules.renewalCooldownRemainingMillis(0L, now))
++
++        // یک ساعت پیش → مسدود است و پیام فارسی با زمان باقی‌مانده دارد
++        val blocked = PanelSyncRules.renewalCooldownMessage(now - 3_600_000L, now)
++        assertNotNull(blocked)
++        assertTrue("پیام باید «محدودیت تمدید» را داشته باشد: $blocked",
++            blocked!!.contains("محدودیت تمدید"))
++        assertTrue(blocked.contains("امکان تمدید مجدد نیست"))
++        assertEquals(23 * 3_600_000L, PanelSyncRules.renewalCooldownRemainingMillis(now - 3_600_000L, now))
++
++        // ۲۳ ساعت و ۵۹ دقیقه پیش → هنوز مسدود (بازهٔ ۲۴ ساعته)
++        assertNotNull(PanelSyncRules.renewalCooldownMessage(now - (24 * 3_600_000L - 60_000L), now))
++
++        // دقیقاً ۲۴ ساعت پیش یا بیشتر → آزاد
++        assertNull(PanelSyncRules.renewalCooldownMessage(now - 24 * 3_600_000L, now))
++        assertNull(PanelSyncRules.renewalCooldownMessage(now - 48 * 3_600_000L, now))
++        assertEquals(0L, PanelSyncRules.renewalCooldownRemainingMillis(now - 24 * 3_600_000L, now))
++
++        // ساعت دستگاه عقب‌تر رفته باشد → احتیاط: بازهٔ کامل لحاظ می‌شود
++        assertEquals(
++            PanelSyncRules.RENEWAL_COOLDOWN_MILLIS,
++            PanelSyncRules.renewalCooldownRemainingMillis(now + 60_000L, now)
++        )
++    }
+ }
+ 
+ class InvoiceTemplateTest {
+-- 
+2.39.5
+

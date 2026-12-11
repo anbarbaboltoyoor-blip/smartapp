@@ -1,0 +1,576 @@
+From 4cdd2442068a8dad6de0927cfa2c5178e3fcee71 Mon Sep 17 00:00:00 2001
+From: Arena Agent <agent@arena.local>
+Date: Thu, 10 Dec 2026 14:46:22 +0000
+Subject: [PATCH 3/4] =?UTF-8?q?=D9=82=D8=A7=D8=B9=D8=AF=D9=87=D9=94=20?=
+ =?UTF-8?q?=D8=B9=D8=AF=D9=85=20=D9=88=D8=A7=D8=B1=DB=8C=D8=B2=DB=8C:=20?=
+ =?UTF-8?q?=D9=87=D8=B4=D8=AF=D8=A7=D8=B1=20=D8=B3=D8=A7=D8=B9=D8=AA=20?=
+ =?UTF-8?q?=DB=B2=DB=B4=D8=8C=20=D8=BA=DB=8C=D8=B1=D9=81=D8=B9=D8=A7=D9=84?=
+ =?UTF-8?q?=E2=80=8C=D8=B3=D8=A7=D8=B2=DB=8C=20=D8=B3=D8=A7=D8=B9=D8=AA=20?=
+ =?UTF-8?q?=DB=B4=DB=B8=D8=8C=20=D9=81=D8=B9=D8=A7=D9=84=E2=80=8C=D8=B3?=
+ =?UTF-8?q?=D8=A7=D8=B2=DB=8C=20=D8=A8=D8=A7=20=D9=BE=D8=B1=D8=AF=D8=A7?=
+ =?UTF-8?q?=D8=AE=D8=AA?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- OverdueRules (قاعدهٔ خالص + متن سه پیامک):
+  • ساعت ۲۴ بدون واریزی → پیامک هشدار («... تا ۲۴ ساعت دیگر غیرفعال خواهد شد»)
+  • ۲۴ ساعت بعد از هشدار → غیرفعال‌سازی اکانت در پنل + پیامک اطلاع
+  • ثبت هر پرداخت → چرخه از نو شروع و اکانت دوباره فعال + پیامک
+- دامنه: هر فاکتور بازِ متصل به اکانت پنل (ISSUED/PARTIAL، دارای بدهی)
+- اجرا در هر دور SyncEngine (سرویس پس‌زمینه/کارگر ۱۵ دقیقه‌ای)؛ خطاها در
+  problems ثبت و در دور بعد تکرار می‌شوند؛ نشانگرها فقط پس از موفقیت
+- غیرفعال‌سازی دستی کاربر دست‌نخورده می‌ماند (نشان overdueDisabledAtMillis
+  ندارد) و فعال‌سازی دستی، نشان خودکار را پاک می‌کند
+- Room 11→12: دو ستون جدید invoices + یک ستون panel_accounts (ALTER واقعی)
+- SyncReport: شمارنده‌های overdueWarned/Disabled/EnabledBack + اعلان کارگر و سرویس
+- تست‌های OverdueRulesTest (هشدار/غیرفعال/بازآغازی چرخه/متن پیامک‌ها)
+---
+ .../java/ir/cmbtools/ledger/AppContainer.kt   |   7 +-
+ .../ir/cmbtools/ledger/core/OverdueRules.kt   |  57 +++++++
+ .../ir/cmbtools/ledger/data/AppDatabase.kt    |  12 +-
+ .../main/java/ir/cmbtools/ledger/data/Daos.kt |  12 ++
+ .../java/ir/cmbtools/ledger/data/Entities.kt  |  14 +-
+ .../ir/cmbtools/ledger/panel/PanelService.kt  |   3 +-
+ .../cmbtools/ledger/sync/AutoSyncService.kt   |   5 +-
+ .../cmbtools/ledger/sync/PanelSyncWorker.kt   |   5 +-
+ .../ir/cmbtools/ledger/sync/SyncEngine.kt     | 156 +++++++++++++++++-
+ .../ir/cmbtools/ledger/ui/AppViewModel.kt     |  11 +-
+ .../java/ir/cmbtools/ledger/LedgerCoreTest.kt |  48 ++++++
+ 11 files changed, 318 insertions(+), 12 deletions(-)
+ create mode 100644 app/src/main/java/ir/cmbtools/ledger/core/OverdueRules.kt
+
+diff --git a/app/src/main/java/ir/cmbtools/ledger/AppContainer.kt b/app/src/main/java/ir/cmbtools/ledger/AppContainer.kt
+index bb85c6d..aa85292 100644
+--- a/app/src/main/java/ir/cmbtools/ledger/AppContainer.kt
++++ b/app/src/main/java/ir/cmbtools/ledger/AppContainer.kt
+@@ -75,8 +75,11 @@ class AppContainer(context: Context) {
+         createProcessor = createAccountSmsCommandProcessor
+     )
+ 
+-    /** همگام‌سازی هوشمند پنل: کاربر جدید/تمدید → فاکتور خودکار */
+-    val syncEngine = SyncEngine(panelClient, panelService, panelDao, customersDao, billing, prefs)
++    /** همگام‌سازی هوشمند پنل: کاربر جدید/تمدید → فاکتور خودکار + قاعدهٔ عدم واریزی */
++    val syncEngine = SyncEngine(
++        panelClient, panelService, panelDao, customersDao, billing, prefs,
++        invoicesDao, paymentsDao, smsSender
++    )
+ 
+     fun plans() = plansDao
+     fun expensesDao() = expensesDao
+diff --git a/app/src/main/java/ir/cmbtools/ledger/core/OverdueRules.kt b/app/src/main/java/ir/cmbtools/ledger/core/OverdueRules.kt
+new file mode 100644
+index 0000000..c612203
+--- /dev/null
++++ b/app/src/main/java/ir/cmbtools/ledger/core/OverdueRules.kt
+@@ -0,0 +1,57 @@
++package ir.cmbtools.ledger.core
++
++/**
++ * قاعدهٔ «عدم واریزی» — غیرفعال‌سازی اکانت پنل وقتی فاکتوری پرداخت نشود.
++ *
++ * چرخه (برای هر فاکتور دارای اکانت پنل):
++ *  - ساعت ۲۴: پیامک هشدار («... تا ۲۴ ساعت دیگر غیرفعال خواهد شد»)
++ *  - ۲۴ ساعت بعد از هشدار: غیرفعال‌سازی اکانت + پیامک اطلاع
++ *  - با ثبت هر پرداخت: چرخه از نو آغاز می‌شود (شمارش از لحظهٔ پرداخت) و
++ *    اگر اکانت به‌صورت خودکار غیرفعال شده بود، دوباره فعال + پیامک
++ *
++ * همهٔ توابع این شیء خالص و بدون وابستگی به پنل/پایگاه‌داده هستند تا تست‌پذیر بمانند.
++ */
++object OverdueRules {
++
++    /** ساعت اول بدون واریزی → پیامک هشدار */
++    const val WARN_AFTER_MILLIS = 24 * 60 * 60 * 1000L
++
++    /** ۲۴ ساعت پس از هشدار (یا ۴۸ ساعت پس از آغاز چرخه) → غیرفعال‌سازی */
++    const val DISABLE_AFTER_MILLIS = 24 * 60 * 60 * 1000L
++
++    /** پیامک هشدار عدم واریزی (متن درخواستی) */
++    const val WARNING_SMS =
++        "مشتری عزیز، طی ۲۴ ساعت گذشته واریزی بابت فاکتور صادر شده نداشتید؛ " +
++            "در صورت عدم واریزی، حساب شما تا ۲۴ ساعت دیگر غیرفعال خواهد شد."
++
++    /** پیامک لحظهٔ غیرفعال‌سازی */
++    const val DISABLED_SMS =
++        "مشتری عزیز، به دلیل عدم واریزی، حساب شما غیرفعال شد."
++
++    /** پیامک پس از ثبت پرداخت و فعال‌سازی مجدد */
++    const val ENABLED_SMS =
++        "مشتری عزیز، واریزی شما ثبت شد و حساب شما دوباره فعال شد."
++
++    /** آغاز چرخهٔ شمارش: پرداختِ ثبت‌شده آن را جابه‌جا می‌کند، وگرنه زمان صدور فاکتور. */
++    fun baseOf(overdueBaseMillis: Long, issuedAtMillis: Long): Long =
++        if (overdueBaseMillis > 0L) overdueBaseMillis else issuedAtMillis
++
++    /** ساعت ۲۴ چرخه رسیده و هنوز هشداری داده نشده است؟ */
++    fun warningDue(baseMillis: Long, warnedAtMillis: Long, nowMillis: Long): Boolean =
++        warnedAtMillis <= 0L && nowMillis - baseMillis >= WARN_AFTER_MILLIS
++
++    /**
++     * غیرفعال‌سازی فقط ۲۴ ساعت «پس از خودِ هشدار» — اگر هشداری ارسال نشده باشد
++     * (مثلاً اپ مدتی باز نشده)، اول هشدار می‌رود و غیرفعال‌سازی به چرخهٔ بعد می‌افتد
++     * تا وعدهٔ «۲۴ ساعت دیگر» در پیامک دروغ نباشد.
++     */
++    fun disableDue(warnedAtMillis: Long, nowMillis: Long): Boolean =
++        warnedAtMillis > 0L && nowMillis - warnedAtMillis >= DISABLE_AFTER_MILLIS
++
++    /**
++     * آیا پرداختِ تازه باید چرخه را از نو آغاز کند؟
++     * (پرداختِ جدیدتر از آغاز چرخهٔ فعلی → شمارش از لحظهٔ پرداخت، هشدار پاک می‌شود.)
++     */
++    fun paymentResetsCycle(latestPaymentAtMillis: Long?, baseMillis: Long): Boolean =
++        latestPaymentAtMillis != null && latestPaymentAtMillis > baseMillis
++}
+diff --git a/app/src/main/java/ir/cmbtools/ledger/data/AppDatabase.kt b/app/src/main/java/ir/cmbtools/ledger/data/AppDatabase.kt
+index f015ed7..6ddc176 100644
+--- a/app/src/main/java/ir/cmbtools/ledger/data/AppDatabase.kt
++++ b/app/src/main/java/ir/cmbtools/ledger/data/AppDatabase.kt
+@@ -24,7 +24,7 @@ import ir.cmbtools.ledger.core.InvoiceNumbering
+         BankSms::class,
+         SmsOutbox::class
+     ],
+-    version = 11,
++    version = 12,
+     exportSchema = false
+ )
+ abstract class AppDatabase : RoomDatabase() {
+@@ -195,6 +195,14 @@ abstract class AppDatabase : RoomDatabase() {
+             }
+         }
+ 
++        val MIGRATION_11_12 = object : Migration(11, 12) {
++            override fun migrate(db: SupportSQLiteDatabase) {
++                db.execSQL("ALTER TABLE invoices ADD COLUMN overdueBaseMillis INTEGER NOT NULL DEFAULT 0")
++                db.execSQL("ALTER TABLE invoices ADD COLUMN overdueWarnedAtMillis INTEGER NOT NULL DEFAULT 0")
++                db.execSQL("ALTER TABLE panel_accounts ADD COLUMN overdueDisabledAtMillis INTEGER NOT NULL DEFAULT 0")
++            }
++        }
++
+         private fun reconcileOpeningBalanceSnapshots(db: SupportSQLiteDatabase) {
+             val openingCurrent = """
+                 (SELECT COALESCE(SUM(CASE WHEN direction = 'DEBIT' THEN amountRial ELSE -amountRial END), 0)
+@@ -214,7 +222,7 @@ abstract class AppDatabase : RoomDatabase() {
+ 
+         fun build(context: Context): AppDatabase =
+             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "cmb-ledger.db")
+-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
++                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                 .build()
+     }
+ }
+diff --git a/app/src/main/java/ir/cmbtools/ledger/data/Daos.kt b/app/src/main/java/ir/cmbtools/ledger/data/Daos.kt
+index 933499e..5e7a955 100644
+--- a/app/src/main/java/ir/cmbtools/ledger/data/Daos.kt
++++ b/app/src/main/java/ir/cmbtools/ledger/data/Daos.kt
+@@ -172,6 +172,18 @@ interface PaymentDao {
+ 
+     @Query("SELECT COALESCE(SUM(amountRial), 0) FROM payments WHERE customerId = :customerId")
+     suspend fun totalPaid(customerId: Long): Long
++
++    /** آخرین زمان پرداختِ تخصیص‌یافته به این فاکتور، تازه‌تر از :sinceMillis (null = پرداخت تازه‌ای نیست) */
++    @Query(
++        """SELECT MAX(p.createdAt) FROM payment_allocations a
++           INNER JOIN payments p ON p.id = a.paymentId
++           WHERE a.invoiceId = :invoiceId AND p.createdAt > :sinceMillis"""
++    )
++    suspend fun latestAllocationSince(invoiceId: Long, sinceMillis: Long): Long?
++
++    /** شمار پرداخت‌های مشتری ثبت‌شده پس از زمان داده‌شده (برای فعال‌سازی مجدد اکانت) */
++    @Query("SELECT COUNT(*) FROM payments WHERE customerId = :customerId AND createdAt > :sinceMillis AND amountRial > 0")
++    suspend fun countSince(customerId: Long, sinceMillis: Long): Int
+ }
+ 
+ @Dao
+diff --git a/app/src/main/java/ir/cmbtools/ledger/data/Entities.kt b/app/src/main/java/ir/cmbtools/ledger/data/Entities.kt
+index 8d5f5e7..ea55ff9 100644
+--- a/app/src/main/java/ir/cmbtools/ledger/data/Entities.kt
++++ b/app/src/main/java/ir/cmbtools/ledger/data/Entities.kt
+@@ -76,7 +76,12 @@ data class Invoice(
+     val kind: String = InvoiceKind.MANUAL,
+     /** آیا اپ خودکار صادر کرده است؟ */
+     val autoIssued: Boolean = false,
+-    val createdAt: Long = System.currentTimeMillis()
++    val createdAt: Long = System.currentTimeMillis(),
++    // ── چرخهٔ «عدم واریزی» (غیرفعال‌سازی اکانت پس از ۴۸ ساعت) ──
++    /** آغاز شمارش چرخهٔ هشدار/غیرفعال (صفر = از زمان صدور فاکتور)؛ با هر پرداخت جدید جابه‌جا می‌شود */
++    val overdueBaseMillis: Long = 0,
++    /** زمان ارسال پیامک هشدار «۲۴ ساعت دیگر غیرفعال می‌شود» (صفر = هشدار داده نشده) */
++    val overdueWarnedAtMillis: Long = 0
+ ) {
+     val remainingRial: Long get() = (totalRial - paidRial).coerceAtLeast(0)
+ 
+@@ -262,7 +267,12 @@ data class PanelAccount(
+     val autoRenewEnabled: Boolean = false,
+     /** Prevent automatic recreation of an initial invoice explicitly deleted only from the app. */
+     val initialInvoiceSuppressed: Boolean = false,
+-    val syncedAt: Long = System.currentTimeMillis()
++    val syncedAt: Long = System.currentTimeMillis(),
++    /**
++     * زمانی که این اکانت به خاطر عدم واریزی «به‌صورت خودکار» غیرفعال شد (صفر = خودکار غیرفعال نشده).
++     * فقط وقتی پرداختی ثبت شود دوباره فعال می‌شود؛ غیرفعال‌سازی دستی کاربر این نشان را ندارد.
++     */
++    val overdueDisabledAtMillis: Long = 0
+ )
+ 
+ @Entity(
+diff --git a/app/src/main/java/ir/cmbtools/ledger/panel/PanelService.kt b/app/src/main/java/ir/cmbtools/ledger/panel/PanelService.kt
+index 31e4ffc..d4decf9 100644
+--- a/app/src/main/java/ir/cmbtools/ledger/panel/PanelService.kt
++++ b/app/src/main/java/ir/cmbtools/ledger/panel/PanelService.kt
+@@ -212,7 +212,8 @@ class PanelService(
+                 lastRenewedAtMillis = now,
+                 lastInvoicedRenewalAtMillis = existing?.lastInvoicedRenewalAtMillis ?: 0L,
+                 autoRenewEnabled = existing?.autoRenewEnabled ?: false,
+-                initialInvoiceSuppressed = existing?.initialInvoiceSuppressed ?: false
++                initialInvoiceSuppressed = existing?.initialInvoiceSuppressed ?: false,
++                overdueDisabledAtMillis = existing?.overdueDisabledAtMillis ?: 0L
+             )
+         )
+         return AccountProvisionResult(
+diff --git a/app/src/main/java/ir/cmbtools/ledger/sync/AutoSyncService.kt b/app/src/main/java/ir/cmbtools/ledger/sync/AutoSyncService.kt
+index 09dd989..2ad1bca 100644
+--- a/app/src/main/java/ir/cmbtools/ledger/sync/AutoSyncService.kt
++++ b/app/src/main/java/ir/cmbtools/ledger/sync/AutoSyncService.kt
+@@ -59,7 +59,10 @@ class AutoSyncService : Service() {
+                     val time = Jalali.formatDateTime(System.currentTimeMillis())
+                     val details = report.problems.take(3).joinToString("\n")
+                     val summary = listOf(report.message, details).filter { it.isNotBlank() }.joinToString("\n")
+-                    if (report.invoicesIssued > 0 || report.smsSent > 0 || report.problems.isNotEmpty()) {
++                    if (report.invoicesIssued > 0 || report.smsSent > 0 ||
++                        report.overdueWarned > 0 || report.overdueDisabled > 0 || report.overdueEnabledBack > 0 ||
++                        report.problems.isNotEmpty()
++                    ) {
+                         app.notifications.show("همگام‌سازی خودکار", summary)
+                     }
+                     "${summary.ifBlank { report.message }} • $time"
+diff --git a/app/src/main/java/ir/cmbtools/ledger/sync/PanelSyncWorker.kt b/app/src/main/java/ir/cmbtools/ledger/sync/PanelSyncWorker.kt
+index f17424b..3eae914 100644
+--- a/app/src/main/java/ir/cmbtools/ledger/sync/PanelSyncWorker.kt
++++ b/app/src/main/java/ir/cmbtools/ledger/sync/PanelSyncWorker.kt
+@@ -20,7 +20,10 @@ class PanelSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
+         return try {
+             if (!app.container.panelService.isConfigured()) return Result.success()
+             val report = app.container.syncEngine.sync()
+-            if (report.invoicesIssued > 0 || report.smsSent > 0 || report.problems.isNotEmpty()) {
++            if (report.invoicesIssued > 0 || report.smsSent > 0 ||
++                report.overdueWarned > 0 || report.overdueDisabled > 0 || report.overdueEnabledBack > 0 ||
++                report.problems.isNotEmpty()
++            ) {
+                 val details = report.problems.take(3).joinToString("\n")
+                 val summary = listOf(report.message, details).filter { it.isNotBlank() }.joinToString("\n")
+                 app.notifications.show("همگام‌سازی خودکار", summary)
+diff --git a/app/src/main/java/ir/cmbtools/ledger/sync/SyncEngine.kt b/app/src/main/java/ir/cmbtools/ledger/sync/SyncEngine.kt
+index 7bf15c9..7df0658 100644
+--- a/app/src/main/java/ir/cmbtools/ledger/sync/SyncEngine.kt
++++ b/app/src/main/java/ir/cmbtools/ledger/sync/SyncEngine.kt
+@@ -1,18 +1,25 @@
+ package ir.cmbtools.ledger.sync
+ 
+ import ir.cmbtools.ledger.billing.AutoBilling
++import ir.cmbtools.ledger.core.AppSettings
++import ir.cmbtools.ledger.core.InvoiceStatus
+ import ir.cmbtools.ledger.core.Money
++import ir.cmbtools.ledger.core.OverdueRules
+ import ir.cmbtools.ledger.core.PanelSyncRules
+ import ir.cmbtools.ledger.core.PanelCustomerNames
+ import ir.cmbtools.ledger.core.Prefs
+ import ir.cmbtools.ledger.data.CustomerDao
++import ir.cmbtools.ledger.data.InvoiceDao
+ import ir.cmbtools.ledger.data.PanelAccount
+ import ir.cmbtools.ledger.data.PanelConfig
+ import ir.cmbtools.ledger.data.PanelDao
++import ir.cmbtools.ledger.data.PaymentDao
+ import ir.cmbtools.ledger.panel.PanelClient
+ import ir.cmbtools.ledger.panel.PanelException
+ import ir.cmbtools.ledger.panel.PanelService
+ import ir.cmbtools.ledger.panel.PanelUserDto
++import ir.cmbtools.ledger.sms.SmsSender
++import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.sync.Mutex
+ import kotlinx.coroutines.sync.withLock
+ 
+@@ -27,6 +34,12 @@ data class SyncReport(
+     val smsSent: Int = 0,
+     val customersCreated: Int = 0,
+     val skipped: Int = 0,
++    /** پیامک هشدار عدم واریزی (ساعت ۲۴) ارسال شد */
++    val overdueWarned: Int = 0,
++    /** اکانت به دلیل عدم واریزی غیرفعال شد (ساعت ۴۸) */
++    val overdueDisabled: Int = 0,
++    /** اکانتِ غیرفعالِ خودکار با ثبت پرداخت دوباره فعال شد */
++    val overdueEnabledBack: Int = 0,
+     val firstRun: Boolean = false,
+     val panelVersion: String = "",
+     val atMillis: Long = System.currentTimeMillis(),
+@@ -57,6 +70,9 @@ data class SyncReport(
+             if (discountsCorrected > 0) append(" • تخفیف ").append(Money.toPersian(discountsCorrected.toString())).append(" فاکتور اصلاح شد")
+             if (customersCreated > 0) append(" • ").append(Money.toPersian(customersCreated.toString())).append(" مشتری متصل")
+             if (smsSent > 0) append(" • ").append(Money.toPersian(smsSent.toString())).append(" پیامک")
++            if (overdueWarned > 0) append(" • ").append(Money.toPersian(overdueWarned.toString())).append(" هشدار عدم واریزی")
++            if (overdueDisabled > 0) append(" • ").append(Money.toPersian(overdueDisabled.toString())).append(" اکانت غیرفعال شد")
++            if (overdueEnabledBack > 0) append(" • ").append(Money.toPersian(overdueEnabledBack.toString())).append(" اکانت با واریزی فعال شد")
+             if (skipped > 0) append(" • ").append(Money.toPersian(skipped.toString())).append(" رد شد")
+         }
+ }
+@@ -80,7 +96,10 @@ class SyncEngine(
+     private val panelDao: PanelDao,
+     private val customerDao: CustomerDao,
+     private val billing: AutoBilling,
+-    private val prefs: Prefs
++    private val prefs: Prefs,
++    private val invoiceDao: InvoiceDao,
++    private val paymentDao: PaymentDao,
++    private val smsSender: SmsSender
+ ) {
+ 
+     private val syncMutex = Mutex()
+@@ -418,7 +437,8 @@ class SyncEngine(
+                     lastInvoicedRenewalAtMillis = renewalInvoicedAtThisSync[u.uuid]
+                         ?: (old?.lastInvoicedRenewalAtMillis ?: 0L),
+                     autoRenewEnabled = old?.autoRenewEnabled ?: false,
+-                    initialInvoiceSuppressed = old?.initialInvoiceSuppressed ?: false
++                    initialInvoiceSuppressed = old?.initialInvoiceSuppressed ?: false,
++                    overdueDisabledAtMillis = old?.overdueDisabledAtMillis ?: 0L
+                 )
+             )
+ 
+@@ -441,6 +461,23 @@ class SyncEngine(
+             }
+         }
+ 
++        // ── قاعدهٔ عدم واریزی: هشدار ساعت ۲۴، غیرفعال‌سازی ساعت ۴۸، فعال‌سازی با پرداخت ──
++        var overdueWarned = 0
++        var overdueDisabled = 0
++        var overdueEnabledBack = 0
++        if (!firstRun && allowInvoicing) {
++            try {
++                val overdue = enforceOverdue(settings, problems)
++                overdueWarned = overdue.first
++                overdueDisabled = overdue.second
++                overdueEnabledBack = overdue.third
++            } catch (cancelled: CancellationException) {
++                throw cancelled
++            } catch (e: Exception) {
++                problems += "بررسی عدم واریزی انجام نشد: ${e.message ?: "خطای نامشخص"}"
++            }
++        }
++
+         panelDao.saveConfig(
+             config.copy(
+                 lastSyncAt = System.currentTimeMillis(),
+@@ -458,12 +495,127 @@ class SyncEngine(
+             smsSent = sms,
+             customersCreated = createdCustomers,
+             skipped = skipped,
++            overdueWarned = overdueWarned,
++            overdueDisabled = overdueDisabled,
++            overdueEnabledBack = overdueEnabledBack,
+             firstRun = firstRun,
+             panelVersion = config.panelVersion,
+             problems = problems
+         )
+     }
+ 
++    /**
++     * قاعدهٔ عدم واریزی (پاسخ به «هر فاکتوری که پرداخت نشود»):
++     *  ۱) اکانتی که همین قاعده خودکار غیرفعالش کرده و مشتری بعداً پرداخت ثبت کرده → فعال‌سازی + پیامک
++     *  ۲) فاکتور بازِ متصل به اکانت پنل → پیامک هشدار ساعت ۲۴؛ ۲۴ ساعت بعد از هشدار → غیرفعال‌سازی + پیامک
++     *  ۳) هر پرداختِ تازه روی فاکتور، چرخهٔ شمارش را از لحظهٔ پرداخت آغاز می‌کند
++     *
++     * خطاها در `problems` ثبت می‌شوند و اجرا در دور بعد تکرار می‌شود؛
++     * نشانگرها فقط پس از موفقیت ثبت می‌شوند تا پیامک تکراری یا از‌دست‌رفته پیش نیاید.
++     */
++    private suspend fun enforceOverdue(
++        settings: AppSettings,
++        problems: MutableList<String>
++    ): Triple<Int, Int, Int> {
++        var warned = 0
++        var disabled = 0
++        var enabledBack = 0
++        val now = System.currentTimeMillis()
++
++        // ۱) فعال‌سازی مجدد پس از پرداخت
++        for (account in panelDao.allAccounts()) {
++            if (account.overdueDisabledAtMillis <= 0L || account.enabled) continue
++            if (paymentDao.countSince(account.customerId, account.overdueDisabledAtMillis) <= 0) continue
++            try {
++                panelService.setEnabled(account.panelUserUuid, true)
++                panelDao.upsertAccount(
++                    (panelDao.byPanelUuid(account.panelUserUuid) ?: account)
++                        .copy(enabled = true, overdueDisabledAtMillis = 0L)
++                )
++                enabledBack++
++                val phone = customerDao.byId(account.customerId)?.phone.orEmpty()
++                if (phone.isNotBlank()) {
++                    val sent = smsSender.send(settings, phone, OverdueRules.ENABLED_SMS, customerId = account.customerId)
++                    if (!sent.ok) {
++                        problems += "${account.name}: پیامک فعال‌سازی مجدد ارسال نشد: ${sent.message}"
++                    }
++                }
++            } catch (cancelled: CancellationException) {
++                throw cancelled
++            } catch (e: Exception) {
++                problems += "${account.name}: فعال‌سازی مجدد انجام نشد: ${e.message ?: "خطای پنل"}"
++            }
++        }
++
++        // ۲) هشدار و غیرفعال‌سازی بر اساس فاکتورهای باز
++        for (invoice in invoiceDao.allOpen()) {
++            if (invoice.panelUserUuid.isBlank()) continue
++            if (invoice.status != InvoiceStatus.ISSUED && invoice.status != InvoiceStatus.PARTIAL) continue
++            // فاکتور بدون بدهی (مبلغ صفر یا تسویه‌شده با وضعیتِ قدیمی) موضوع غیرفعال‌سازی نیست
++            if (invoice.remainingRial <= 0L) continue
++            val base = OverdueRules.baseOf(invoice.overdueBaseMillis, invoice.issuedAtMillis)
++
++            // پرداخت تازه → چرخهٔ نو (هشدار و غیرفعال‌سازی از لحظهٔ پرداخت دوباره می‌شمارند)
++            val latestPayment = paymentDao.latestAllocationSince(invoice.id, base)
++            if (OverdueRules.paymentResetsCycle(latestPayment, base)) {
++                invoiceDao.update(
++                    invoice.copy(overdueBaseMillis = latestPayment ?: base, overdueWarnedAtMillis = 0L)
++                )
++                continue
++            }
++
++            if (OverdueRules.warningDue(base, invoice.overdueWarnedAtMillis, now)) {
++                val phone = customerDao.byId(invoice.customerId)?.phone.orEmpty()
++                if (phone.isBlank()) {
++                    // شماره‌ای برای ارسال نیست؛ علامت می‌زنیم تا هر دور دوباره تلاش نشود
++                    invoiceDao.update(invoice.copy(overdueWarnedAtMillis = now))
++                    continue
++                }
++                val sent = smsSender.send(
++                    settings, phone, OverdueRules.WARNING_SMS,
++                    invoiceId = invoice.id, customerId = invoice.customerId
++                )
++                if (sent.ok) {
++                    invoiceDao.update(invoice.copy(overdueWarnedAtMillis = now))
++                    warned++
++                } else {
++                    problems += "فاکتور ${invoice.number}: پیامک هشدار عدم واریزی ارسال نشد: ${sent.message}"
++                }
++                continue
++            }
++
++            if (OverdueRules.disableDue(invoice.overdueWarnedAtMillis, now)) {
++                val account = panelDao.byPanelUuid(invoice.panelUserUuid) ?: continue
++                // فقط اکانتِ روشنِ بدون نشانِ غیرفعالیِ خودکارِ قبلی (کاربر دستی را دست نمی‌زنیم)
++                if (!account.enabled || account.overdueDisabledAtMillis > 0L) continue
++                try {
++                    panelService.setEnabled(account.panelUserUuid, false)
++                    panelDao.upsertAccount(
++                        (panelDao.byPanelUuid(account.panelUserUuid) ?: account)
++                            .copy(enabled = false, overdueDisabledAtMillis = now)
++                    )
++                    disabled++
++                    val phone = customerDao.byId(invoice.customerId)?.phone.orEmpty()
++                    if (phone.isNotBlank()) {
++                        val sent = smsSender.send(
++                            settings, phone, OverdueRules.DISABLED_SMS,
++                            invoiceId = invoice.id, customerId = invoice.customerId
++                        )
++                        if (!sent.ok) {
++                            problems += "${account.name}: پیامک اطلاع غیرفعال‌سازی ارسال نشد: ${sent.message}"
++                        }
++                    }
++                } catch (cancelled: CancellationException) {
++                    throw cancelled
++                } catch (e: Exception) {
++                    problems += "${account.name}: غیرفعال‌سازی خودکار انجام نشد: ${e.message ?: "خطای پنل"}"
++                }
++            }
++        }
++
++        return Triple(warned, disabled, enabledBack)
++    }
++
+     /**
+      * اتصال امن کاربر پنل: شناسهٔ اپ، شمارهٔ یادداشت، نام کامل دقیق، سپس شمارهٔ داخل نام.
+      * تطبیق نام کوچک/پیشوند عمداً انجام نمی‌شود تا «رضا» با «رضا عباسی» یکی نشود.
+diff --git a/app/src/main/java/ir/cmbtools/ledger/ui/AppViewModel.kt b/app/src/main/java/ir/cmbtools/ledger/ui/AppViewModel.kt
+index d290221..4264e7c 100644
+--- a/app/src/main/java/ir/cmbtools/ledger/ui/AppViewModel.kt
++++ b/app/src/main/java/ir/cmbtools/ledger/ui/AppViewModel.kt
+@@ -880,7 +880,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
+ 
+     fun toggleAccount(account: PanelAccount) = viewModelScope.launch {
+         runCatching { c.panelService.setEnabled(account.panelUserUuid, !account.enabled) }
+-            .onSuccess { success(if (account.enabled) "اکانت غیرفعال شد" else "اکانت فعال شد") }
++            .onSuccess {
++                // فعال‌سازی دستیِ کاربر: نشانِ غیرفعالیِ خودکارِ عدم واریزی پاک می‌شود تا
++                // پرداخت بعدی اکانت را دوباره فعال نکند و پیامک تکراری نرود.
++                if (!account.enabled) {
++                    c.panelDao2().byPanelUuid(account.panelUserUuid)?.let {
++                        c.panelDao2().upsertAccount(it.copy(overdueDisabledAtMillis = 0L))
++                    }
++                }
++                success(if (account.enabled) "اکانت غیرفعال شد" else "اکانت فعال شد")
++            }
+             .onFailure { failure(it.message ?: "خطا") }
+     }
+ 
+diff --git a/app/src/test/java/ir/cmbtools/ledger/LedgerCoreTest.kt b/app/src/test/java/ir/cmbtools/ledger/LedgerCoreTest.kt
+index ea97248..56e36a7 100644
+--- a/app/src/test/java/ir/cmbtools/ledger/LedgerCoreTest.kt
++++ b/app/src/test/java/ir/cmbtools/ledger/LedgerCoreTest.kt
+@@ -5,6 +5,7 @@ import ir.cmbtools.ledger.core.Jalali
+ import ir.cmbtools.ledger.core.InvoiceKind
+ import ir.cmbtools.ledger.core.InvoiceStatus
+ import ir.cmbtools.ledger.core.Money
++import ir.cmbtools.ledger.core.OverdueRules
+ import ir.cmbtools.ledger.core.PanelSyncRules
+ import ir.cmbtools.ledger.core.Phone
+ import ir.cmbtools.ledger.sms.AdminSmsCommandParser
+@@ -1315,3 +1316,50 @@ class PanelCustomerNamesTest {
+         assertEquals(42L, ir.cmbtools.ledger.core.PanelCustomerNames.customerIdFromComment("cmbtools:42:رضا"))
+     }
+ }
++
++class OverdueRulesTest {
++
++    @Test
++    fun warns_after_24_hours_and_only_once_per_cycle() {
++        val t0 = 1_760_000_000_000L
++        // قبل از ساعت ۲۴: بدون هشدار
++        assertFalse(OverdueRules.warningDue(t0, 0L, t0 + 23 * 3_600_000L))
++        // دقیقاً ساعت ۲۴: هشدار
++        assertTrue(OverdueRules.warningDue(t0, 0L, t0 + 24 * 3_600_000L))
++        // در همان چرخه، بعد از هشدار دوباره هشدار نمی‌رود
++        assertFalse(OverdueRules.warningDue(t0, t0 + 24 * 3_600_000L, t0 + 30 * 3_600_000L))
++    }
++
++    @Test
++    fun disables_only_24h_after_the_warning() {
++        val warnedAt = 1_760_000_000_000L
++        // بدون هشدار، هرقدر هم بگذرد غیرفعال نمی‌شود (اول باید هشدار برود)
++        assertFalse(OverdueRules.disableDue(0L, warnedAt + 1_000 * 3_600_000L))
++        // ۲۳:۵۹ بعد از هشدار: صبر
++        assertFalse(OverdueRules.disableDue(warnedAt, warnedAt + 24 * 3_600_000L - 60_000L))
++        // ۲۴ ساعت بعد از هشدار: غیرفعال‌سازی
++        assertTrue(OverdueRules.disableDue(warnedAt, warnedAt + 24 * 3_600_000L))
++    }
++
++    @Test
++    fun cycle_base_defaults_to_issue_time_and_payment_restarts_it() {
++        // بدون پرداختِ ثبت‌شده، شمارش از زمان صدور فاکتور است
++        assertEquals(500L, OverdueRules.baseOf(0L, 500L))
++        assertEquals(900L, OverdueRules.baseOf(900L, 500L))
++
++        // پرداختِ تازه‌تر از آغاز چرخه → چرخه از نو
++        assertTrue(OverdueRules.paymentResetsCycle(1_000L, 900L))
++        // پرداختِ هم‌زمان با آغاز چرخه یا قدیمی‌تر از آن → چرخه دست نمی‌خورد
++        assertFalse(OverdueRules.paymentResetsCycle(900L, 900L))
++        assertFalse(OverdueRules.paymentResetsCycle(800L, 900L))
++        assertFalse(OverdueRules.paymentResetsCycle(null, 900L))
++    }
++
++    @Test
++    fun sms_texts_are_fixed_persian_messages() {
++        assertTrue(OverdueRules.WARNING_SMS.contains("غیرفعال خواهد شد"))
++        assertTrue(OverdueRules.WARNING_SMS.contains("۲۴ ساعت"))
++        assertTrue(OverdueRules.DISABLED_SMS.contains("غیرفعال شد"))
++        assertTrue(OverdueRules.ENABLED_SMS.contains("فعال شد"))
++    }
++}
+-- 
+2.39.5
+
