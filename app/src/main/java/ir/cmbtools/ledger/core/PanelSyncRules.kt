@@ -159,6 +159,29 @@ object PanelSyncRules {
      * صفر یعنی محدودیتی در کار نیست (تمدید موفقی ثبت نشده یا بازه تمام شده).
      * اگر ساعت دستگاه عقب‌تر از زمان تمدید ثبت‌شده رفته باشد، بازهٔ کامل لحاظ می‌شود.
      */
+    /**
+     * آیا رویدادِ تشخیص‌داده‌شدهٔ «تمدید» در همگام‌سازی (پرش انقضا/بسته/ریست مصرف)
+     * باید فاکتور بگیرد؟
+     *
+     * - تمدیدِ در جریان (فاکتورِ ناموفقِ قبلی = pendingRenewal) همیشه دوباره تلاش می‌شود.
+     * - رویدادِ تازه فقط وقتی فاکتور می‌گیرد که محدودیت ۲۴ ساعتهٔ تمدید تمام شده باشد؛
+     *   یعنی فرمان پیامکی یا دکمهٔ اپ که همین چند دقیقه پیش فاکتورش را صادر کرده،
+     *   در همگام‌سازی بعدی دوباره فاکتور نمی‌گیرد (جلوگیری از صدور تکراری).
+     */
+    fun renewalInvoiceDue(
+        renewed: Boolean,
+        pendingRenewal: Boolean,
+        lastRenewedAtMillis: Long,
+        nowMillis: Long,
+        cooldownMillis: Long = RENEWAL_COOLDOWN_MILLIS
+    ): Boolean {
+        if (!renewed && !pendingRenewal) return false
+        // فاکتورِ ناموفقِ قبلی: بدون در نظر گرفتن محدودیت، دوباره صادر می‌شود
+        if (pendingRenewal) return true
+        // رویدادِ تازه با محدودیت ۲۴ ساعتهٔ فعال → تکراری است، فاکتور نمی‌گیرد
+        return renewalCooldownRemainingMillis(lastRenewedAtMillis, nowMillis, cooldownMillis) <= 0L
+    }
+
     fun renewalCooldownRemainingMillis(
         lastRenewedAtMillis: Long,
         nowMillis: Long,

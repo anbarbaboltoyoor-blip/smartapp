@@ -13,3 +13,7 @@ local.properties
 *.aab
 *.jks
 *.keystore
+
+# کلید امضای انتشار — فقط محلی، هرگز commit نشود
+*.p12
+release-key-credentials.txt

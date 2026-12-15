@@ -10,6 +10,7 @@ import ir.cmbtools.ledger.core.PanelCustomerNames
 import ir.cmbtools.ledger.core.Prefs
 import ir.cmbtools.ledger.data.CustomerDao
 import ir.cmbtools.ledger.data.InvoiceDao
+import ir.cmbtools.ledger.data.LedgerDao
 import ir.cmbtools.ledger.data.PanelAccount
 import ir.cmbtools.ledger.data.PanelConfig
 import ir.cmbtools.ledger.data.PanelDao
@@ -99,6 +100,7 @@ class SyncEngine(
     private val prefs: Prefs,
     private val invoiceDao: InvoiceDao,
     private val paymentDao: PaymentDao,
+    private val ledgerDao: LedgerDao,
     private val smsSender: SmsSender
 ) {
 
@@ -152,6 +154,12 @@ class SyncEngine(
             for (u in users) {
                 val old = known[u.uuid] ?: continue
                 if (!old.autoRenewEnabled || old.customerId <= 0 || !u.enable) continue
+                // محدودیت ۲۴ ساعتهٔ تمدید — همان قاعدهٔ فرمان پیامکی و دکمهٔ اپ:
+                // بدون این، حلقهٔ «حجم تمام‌شده» در هر همگام‌سازی دوباره تمدید و فاکتور می‌ساخت.
+                if (PanelSyncRules.renewalCooldownRemainingMillis(
+                        old.lastRenewedAtMillis, System.currentTimeMillis()
+                    ) > 0L
+                ) continue
                 val quotaEnded = u.usageLimitGb > 0.0 && u.currentUsageGb >= u.usageLimitGb
                 val daysEnded = u.packageDays > 0 &&
                     (u.remainingDaysOrComputed <= 0 || u.statusOrComputed.equals("expired", ignoreCase = true))
@@ -333,7 +341,12 @@ class SyncEngine(
                 if (isNewUser) newUsers++
                 if (renewed) renewals++
 
-                val renewalNeedsInvoice = (renewed || pendingRenewal) && u.uuid !in renewalInvoicedThisSync
+                val renewalNeedsInvoice = PanelSyncRules.renewalInvoiceDue(
+                    renewed = renewed,
+                    pendingRenewal = pendingRenewal,
+                    lastRenewedAtMillis = old?.lastRenewedAtMillis ?: 0L,
+                    nowMillis = System.currentTimeMillis()
+                ) && u.uuid !in renewalInvoicedThisSync
                 val shouldInvoiceRenew = renewalNeedsInvoice && !shouldInvoiceNew
                 if (shouldInvoiceNew || shouldInvoiceRenew) {
                     // ۱) مشتری: پیش‌تر در همین دور حل/ساخته شده است
@@ -527,7 +540,9 @@ class SyncEngine(
         // ۱) فعال‌سازی مجدد پس از پرداخت
         for (account in panelDao.allAccounts()) {
             if (account.overdueDisabledAtMillis <= 0L || account.enabled) continue
-            if (paymentDao.countSince(account.customerId, account.overdueDisabledAtMillis) <= 0) continue
+            val paidSince = paymentDao.countSince(account.customerId, account.overdueDisabledAtMillis) > 0
+            // یا پرداخت رسیده، یا مشتری اصلاً بدهکارِ خالص نیست (قطعِ اشتباهِ قبلی) → فعال مجدد
+            if (!paidSince && OverdueRules.eligibleForOverdue(ledgerDao.balance(account.customerId))) continue
             try {
                 panelService.setEnabled(account.panelUserUuid, true)
                 panelDao.upsertAccount(
@@ -536,8 +551,9 @@ class SyncEngine(
                 )
                 enabledBack++
                 val phone = customerDao.byId(account.customerId)?.phone.orEmpty()
+                // فقط پس از پرداختِ واقعی پیامک «واریزی ثبت شد» می‌رود (قطعِ اشتباه بی‌پیامک جبران می‌شود)
                 // چند اکانت از یک مشتری همزمان فعال شوند → فقط یک پیامک
-                if (phone.isNotBlank() && reEnabledCustomerIds.add(account.customerId)) {
+                if (phone.isNotBlank() && paidSince && reEnabledCustomerIds.add(account.customerId)) {
                     val sent = smsSender.send(settings, phone, OverdueRules.ENABLED_SMS, customerId = account.customerId)
                     if (!sent.ok) {
                         problems += "${account.name}: پیامک فعال‌سازی مجدد ارسال نشد: ${sent.message}"
@@ -550,99 +566,110 @@ class SyncEngine(
             }
         }
 
-        // ۲) هشدار و غیرفعال‌سازی بر اساس فاکتورهای باز
-        val openInvoices = invoiceDao.allOpen()
-        // آخرین هشدار هر مشتری: چند فاکتور بازِ همزمان → فقط یک پیامک هشدار
-        val lastWarnedAtByCustomer = mutableMapOf<Long, Long>()
-        for (inv in openInvoices) {
-            if (inv.overdueWarnedAtMillis > 0L) {
-                val current = lastWarnedAtByCustomer[inv.customerId] ?: 0L
-                if (inv.overdueWarnedAtMillis > current) {
-                    lastWarnedAtByCustomer[inv.customerId] = inv.overdueWarnedAtMillis
-                }
+        // ۲) هشدار و غیرفعال‌سازی بر اساس ماندهٔ خالص حسابِ مشتری (سطحِ مشتری، نه هر فاکتور):
+        //    «پس از صدور فاکتور، اگر ماندهٔ مشتری مثبت (بدهکار) ماند → هشدار؛
+        //     ۲۴ ساعت بعد از هشدار → قطع.» بستانکار/بی‌مانده هرگز پیامک نمی‌گیرد.
+        val accountsByCustomer = panelDao.allAccounts().groupBy { it.customerId }
+        for ((customerId, customerAccounts) in accountsByCustomer) {
+            if (customerId <= 0) continue
+            val customerInvoices = invoiceDao.allForCustomer(customerId).filter {
+                it.status != InvoiceStatus.VOID
             }
-        }
-        val warnedCustomerIds = mutableSetOf<Long>()
-        for (invoice in openInvoices) {
-            if (invoice.panelUserUuid.isBlank()) continue
-            if (invoice.status != InvoiceStatus.ISSUED && invoice.status != InvoiceStatus.PARTIAL) continue
-            // فاکتور بدون بدهی (مبلغ صفر یا تسویه‌شده با وضعیتِ قدیمی) موضوع غیرفعال‌سازی نیست
-            if (invoice.remainingRial <= 0L) continue
-            val base = OverdueRules.baseOf(invoice.overdueBaseMillis, invoice.issuedAtMillis)
+            if (customerInvoices.isEmpty()) continue
 
-            // پرداخت تازه → چرخهٔ نو (هشدار و غیرفعال‌سازی از لحظهٔ پرداخت دوباره می‌شمارند)
-            val latestPayment = paymentDao.latestAllocationSince(invoice.id, base)
-            if (OverdueRules.paymentResetsCycle(latestPayment, base)) {
-                invoiceDao.update(
-                    invoice.copy(overdueBaseMillis = latestPayment ?: base, overdueWarnedAtMillis = 0L)
-                )
+            // لنگرِ چرخه: تازه‌ترین فاکتورِ مشتری (زمان صدور) + نشانِ هشدارِ ثبت‌شده
+            val carrier = customerInvoices.maxByOrNull { it.issuedAtMillis } ?: continue
+            var base = OverdueRules.baseOf(carrier.overdueBaseMillis, carrier.issuedAtMillis)
+            var warnedAt = customerInvoices.maxOf { it.overdueWarnedAtMillis }
+
+            // نشان‌های کهنهٔ فاکتورهای دیگر → یک‌جا روی فاکتورِ لنگر نرمال می‌شوند
+            if (customerInvoices.any { it.id != carrier.id && (it.overdueBaseMillis > 0L || it.overdueWarnedAtMillis > 0L) }) {
+                for (inv in customerInvoices) {
+                    if (inv.id == carrier.id) continue
+                    if (inv.overdueBaseMillis > 0L || inv.overdueWarnedAtMillis > 0L) {
+                        invoiceDao.update(inv.copy(overdueBaseMillis = 0L, overdueWarnedAtMillis = 0L))
+                    }
+                }
+                // نشان‌های خوانده‌شده روی فاکتورِ لنگر منتقل و ثبت می‌شوند
+                invoiceDao.update(carrier.copy(overdueBaseMillis = base, overdueWarnedAtMillis = warnedAt))
+            }
+
+            // ماندهٔ خالص حساب: مثبت = بدهکار؛ بستانکار/بی‌مانده موضوعِ بدهی نیست
+            if (!OverdueRules.eligibleForOverdue(ledgerDao.balance(customerId))) {
+                // نشانِ هشدار پاک می‌شود تا با برگشتِ بدهکاری چرخهٔ تازه آغاز شود
+                if (warnedAt > 0L) {
+                    invoiceDao.update(carrier.copy(overdueWarnedAtMillis = 0L))
+                    warnedAt = 0L
+                }
                 continue
             }
 
-            val customer = customerDao.byId(invoice.customerId)
+            // پرداختِ تازه → چرخهٔ نو از لحظهٔ پرداخت
+            val latestPayment = paymentDao.latestPaymentSince(customerId, base)
+            if (OverdueRules.paymentResetsCycle(latestPayment, base)) {
+                base = latestPayment ?: base
+                warnedAt = 0L
+                invoiceDao.update(carrier.copy(overdueBaseMillis = base, overdueWarnedAtMillis = 0L))
+            }
+
+            val customer = customerDao.byId(customerId)
             val phone = customer?.phone.orEmpty()
             val warnEnabled = customer?.overdueWarnEnabled ?: true
             val disableEnabled = customer?.overdueDisableEnabled ?: true
 
-            if (warnEnabled && OverdueRules.warningDue(base, invoice.overdueWarnedAtMillis, now)) {
+            if (warnEnabled && OverdueRules.warningDue(base, warnedAt, now)) {
                 if (phone.isBlank()) {
                     // شماره‌ای برای ارسال نیست؛ علامت می‌زنیم تا هر دور دوباره تلاش نشود
-                    invoiceDao.update(invoice.copy(overdueWarnedAtMillis = now))
-                    continue
-                }
-                // مشتریِ همین حالا هشدار گرفته (فاکتور دیگرِ همان مشتری) → پیام تکراری نمی‌رود
-                val recentWarnedAt = maxOf(
-                    lastWarnedAtByCustomer[invoice.customerId] ?: 0L,
-                    if (invoice.customerId in warnedCustomerIds) now else 0L
-                )
-                if (OverdueRules.duplicateWarning(recentWarnedAt, now)) {
-                    // علامت چرخه می‌خورد تا غیرفعال‌سازی به‌موقع بماند، بدون پیامک دوم
-                    invoiceDao.update(invoice.copy(overdueWarnedAtMillis = now))
+                    invoiceDao.update(carrier.copy(overdueWarnedAtMillis = now))
                     continue
                 }
                 val sent = smsSender.send(
                     settings, phone, OverdueRules.WARNING_SMS,
-                    invoiceId = invoice.id, customerId = invoice.customerId
+                    customerId = customerId
                 )
                 if (sent.ok) {
-                    invoiceDao.update(invoice.copy(overdueWarnedAtMillis = now))
-                    warnedCustomerIds += invoice.customerId
+                    invoiceDao.update(carrier.copy(overdueWarnedAtMillis = now))
+                    warnedAt = now
                     warned++
                 } else {
-                    problems += "فاکتور ${invoice.number}: پیامک هشدار عدم واریزی ارسال نشد: ${sent.message}"
+                    problems += "مشتری ${customer?.name ?: customerId}: پیامک هشدار عدم واریزی ارسال نشد: ${sent.message}"
                 }
                 continue
             }
 
             // هشدار خاموشِ مشتری: غیرفعال‌سازی مستقیماً از ساعت ۴۸ چرخه
             val dueForDisable = disableEnabled && (
-                OverdueRules.disableDue(invoice.overdueWarnedAtMillis, now) ||
+                OverdueRules.disableDue(warnedAt, now) ||
                     (!warnEnabled && OverdueRules.disableWithoutWarningDue(base, now))
                 )
             if (dueForDisable) {
-                val account = panelDao.byPanelUuid(invoice.panelUserUuid) ?: continue
-                // فقط اکانتِ روشنِ بدون نشانِ غیرفعالیِ خودکارِ قبلی (کاربر دستی را دست نمی‌زنیم)
-                if (!account.enabled || account.overdueDisabledAtMillis > 0L) continue
-                try {
-                    panelService.setEnabled(account.panelUserUuid, false)
-                    panelDao.upsertAccount(
-                        (panelDao.byPanelUuid(account.panelUserUuid) ?: account)
-                            .copy(enabled = false, overdueDisabledAtMillis = now)
-                    )
-                    disabled++
-                    if (phone.isNotBlank()) {
-                        val sent = smsSender.send(
-                            settings, phone, OverdueRules.DISABLED_SMS,
-                            invoiceId = invoice.id, customerId = invoice.customerId
+                // تمام اکانت‌های پنلِ این مشتری قطع می‌شوند؛ فقط یک پیامک اطلاع
+                var anyDisabled = false
+                for (account in customerAccounts) {
+                    // فقط اکانتِ روشنِ بدون نشانِ غیرفعالیِ خودکارِ قبلی (کاربر دستی را دست نمی‌زنیم)
+                    if (!account.enabled || account.overdueDisabledAtMillis > 0L) continue
+                    try {
+                        panelService.setEnabled(account.panelUserUuid, false)
+                        panelDao.upsertAccount(
+                            (panelDao.byPanelUuid(account.panelUserUuid) ?: account)
+                                .copy(enabled = false, overdueDisabledAtMillis = now)
                         )
-                        if (!sent.ok) {
-                            problems += "${account.name}: پیامک اطلاع غیرفعال‌سازی ارسال نشد: ${sent.message}"
-                        }
+                        disabled++
+                        anyDisabled = true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (e: Exception) {
+                        problems += "${account.name}: غیرفعال‌سازی خودکار انجام نشد: ${e.message ?: "خطای پنل"}"
                     }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (e: Exception) {
-                    problems += "${account.name}: غیرفعال‌سازی خودکار انجام نشد: ${e.message ?: "خطای پنل"}"
+                }
+                if (anyDisabled && phone.isNotBlank()) {
+                    val sent = smsSender.send(
+                        settings, phone, OverdueRules.DISABLED_SMS,
+                        customerId = customerId
+                    )
+                    if (!sent.ok) {
+                        problems += "مشتری ${customer?.name ?: customerId}: پیامک اطلاع غیرفعال‌سازی ارسال نشد: ${sent.message}"
+                    }
                 }
             }
         }
