@@ -10,6 +10,7 @@ import ir.cmbtools.ledger.core.PanelCustomerNames
 import ir.cmbtools.ledger.core.Prefs
 import ir.cmbtools.ledger.data.CustomerDao
 import ir.cmbtools.ledger.data.InvoiceDao
+import ir.cmbtools.ledger.data.LedgerDao
 import ir.cmbtools.ledger.data.PanelAccount
 import ir.cmbtools.ledger.data.PanelConfig
 import ir.cmbtools.ledger.data.PanelDao
@@ -99,6 +100,7 @@ class SyncEngine(
     private val prefs: Prefs,
     private val invoiceDao: InvoiceDao,
     private val paymentDao: PaymentDao,
+    private val ledgerDao: LedgerDao,
     private val smsSender: SmsSender
 ) {
 
@@ -580,6 +582,16 @@ class SyncEngine(
             // فاکتور بدون بدهی (مبلغ صفر یا تسویه‌شده با وضعیتِ قدیمی) موضوع غیرفعال‌سازی نیست
             if (invoice.remainingRial <= 0L) continue
             val base = OverdueRules.baseOf(invoice.overdueBaseMillis, invoice.issuedAtMillis)
+
+            // مشتریِ بستانکار/بدون بدهکاریِ خالص → موضوعِ بدهی نیست؛ هشدار و قطع فقط
+            // برای بدهکارِ خالص می‌رود (گزارش باگ: پیامک برای بستانکارها رفته بود)
+            if (!OverdueRules.eligibleForOverdue(ledgerDao.balance(invoice.customerId))) {
+                // نشانِ هشدارِ قبلی پاک می‌شود تا با برگشتِ بدهکاری چرخهٔ تازه آغاز شود
+                if (invoice.overdueWarnedAtMillis > 0L) {
+                    invoiceDao.update(invoice.copy(overdueWarnedAtMillis = 0L))
+                }
+                continue
+            }
 
             // پرداخت تازه → چرخهٔ نو (هشدار و غیرفعال‌سازی از لحظهٔ پرداخت دوباره می‌شمارند)
             val latestPayment = paymentDao.latestAllocationSince(invoice.id, base)

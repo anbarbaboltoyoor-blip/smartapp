@@ -78,7 +78,7 @@ class AppContainer(context: Context) {
     /** همگام‌سازی هوشمند پنل: کاربر جدید/تمدید → فاکتور خودکار + قاعدهٔ عدم واریزی */
     val syncEngine = SyncEngine(
         panelClient, panelService, panelDao, customersDao, billing, prefs,
-        invoicesDao, paymentsDao, smsSender
+        invoicesDao, paymentsDao, ledgerDao, smsSender
     )
 
     fun plans() = plansDao

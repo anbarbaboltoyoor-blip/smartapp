@@ -1445,4 +1445,15 @@ class OverdueRulesTest {
         assertTrue(OverdueRules.DISABLED_SMS.contains("غیرفعال شد"))
         assertTrue(OverdueRules.ENABLED_SMS.contains("فعال شد"))
     }
+
+    @Test
+    fun only_net_debtors_are_eligible_for_overdue_actions() {
+        // بدهکارِ خالص → مشمول هشدار/قطع
+        assertTrue(OverdueRules.eligibleForOverdue(1L))
+        assertTrue(OverdueRules.eligibleForOverdue(500_000L))
+        // بستانکار یا بی‌مانده → هرگز (با فاکتورِ بازِ قدیمی هم فرقی نمی‌کند)
+        assertFalse(OverdueRules.eligibleForOverdue(0L))
+        assertFalse(OverdueRules.eligibleForOverdue(-1L))
+        assertFalse(OverdueRules.eligibleForOverdue(-500_000L))
+    }
 }

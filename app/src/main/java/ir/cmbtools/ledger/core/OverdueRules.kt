@@ -68,4 +68,11 @@ object OverdueRules {
      */
     fun paymentResetsCycle(latestPaymentAtMillis: Long?, baseMillis: Long): Boolean =
         latestPaymentAtMillis != null && latestPaymentAtMillis > baseMillis
+
+    /**
+     * مشمولِ هشدار/قطعِ «عدم واریزی» فقط بدهکارِ خالص است: ماندهٔ دفتر (بدهکار − بستانکار)
+     * باید مثبت باشد. مشتریِ بستانکار یا بی‌مانده — هرچند فاکتورِ بازِ قدیمی داشته باشد —
+     * نباید پیامک هشدار بگیرد. (گزارش باگ: پیامک قطع برای بستانکارها رفته بود.)
+     */
+    fun eligibleForOverdue(netBalanceRial: Long): Boolean = netBalanceRial > 0L
 }
