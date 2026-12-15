@@ -181,6 +181,10 @@ interface PaymentDao {
     )
     suspend fun latestAllocationSince(invoiceId: Long, sinceMillis: Long): Long?
 
+    /** آخرین زمانِ پرداختِ مشتری تازه‌تر از :sinceMillis (لنگرِ چرخهٔ عدم واریزی سطح مشتری) */
+    @Query("SELECT MAX(createdAt) FROM payments WHERE customerId = :customerId AND createdAt > :sinceMillis")
+    suspend fun latestPaymentSince(customerId: Long, sinceMillis: Long): Long?
+
     /** شمار پرداخت‌های مشتری ثبت‌شده پس از زمان داده‌شده (برای فعال‌سازی مجدد اکانت) */
     @Query("SELECT COUNT(*) FROM payments WHERE customerId = :customerId AND createdAt > :sinceMillis AND amountRial > 0")
     suspend fun countSince(customerId: Long, sinceMillis: Long): Int
