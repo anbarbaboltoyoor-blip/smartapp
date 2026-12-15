@@ -540,7 +540,9 @@ class SyncEngine(
         // ۱) فعال‌سازی مجدد پس از پرداخت
         for (account in panelDao.allAccounts()) {
             if (account.overdueDisabledAtMillis <= 0L || account.enabled) continue
-            if (paymentDao.countSince(account.customerId, account.overdueDisabledAtMillis) <= 0) continue
+            val paidSince = paymentDao.countSince(account.customerId, account.overdueDisabledAtMillis) > 0
+            // یا پرداخت رسیده، یا مشتری اصلاً بدهکارِ خالص نیست (قطعِ اشتباهِ قبلی) → فعال مجدد
+            if (!paidSince && OverdueRules.eligibleForOverdue(ledgerDao.balance(account.customerId))) continue
             try {
                 panelService.setEnabled(account.panelUserUuid, true)
                 panelDao.upsertAccount(
@@ -549,8 +551,9 @@ class SyncEngine(
                 )
                 enabledBack++
                 val phone = customerDao.byId(account.customerId)?.phone.orEmpty()
+                // فقط پس از پرداختِ واقعی پیامک «واریزی ثبت شد» می‌رود (قطعِ اشتباه بی‌پیامک جبران می‌شود)
                 // چند اکانت از یک مشتری همزمان فعال شوند → فقط یک پیامک
-                if (phone.isNotBlank() && reEnabledCustomerIds.add(account.customerId)) {
+                if (phone.isNotBlank() && paidSince && reEnabledCustomerIds.add(account.customerId)) {
                     val sent = smsSender.send(settings, phone, OverdueRules.ENABLED_SMS, customerId = account.customerId)
                     if (!sent.ok) {
                         problems += "${account.name}: پیامک فعال‌سازی مجدد ارسال نشد: ${sent.message}"
