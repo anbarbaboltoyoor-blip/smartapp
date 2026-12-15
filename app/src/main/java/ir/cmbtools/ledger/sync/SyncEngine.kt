@@ -152,6 +152,12 @@ class SyncEngine(
             for (u in users) {
                 val old = known[u.uuid] ?: continue
                 if (!old.autoRenewEnabled || old.customerId <= 0 || !u.enable) continue
+                // محدودیت ۲۴ ساعتهٔ تمدید — همان قاعدهٔ فرمان پیامکی و دکمهٔ اپ:
+                // بدون این، حلقهٔ «حجم تمام‌شده» در هر همگام‌سازی دوباره تمدید و فاکتور می‌ساخت.
+                if (PanelSyncRules.renewalCooldownRemainingMillis(
+                        old.lastRenewedAtMillis, System.currentTimeMillis()
+                    ) > 0L
+                ) continue
                 val quotaEnded = u.usageLimitGb > 0.0 && u.currentUsageGb >= u.usageLimitGb
                 val daysEnded = u.packageDays > 0 &&
                     (u.remainingDaysOrComputed <= 0 || u.statusOrComputed.equals("expired", ignoreCase = true))
@@ -333,7 +339,12 @@ class SyncEngine(
                 if (isNewUser) newUsers++
                 if (renewed) renewals++
 
-                val renewalNeedsInvoice = (renewed || pendingRenewal) && u.uuid !in renewalInvoicedThisSync
+                val renewalNeedsInvoice = PanelSyncRules.renewalInvoiceDue(
+                    renewed = renewed,
+                    pendingRenewal = pendingRenewal,
+                    lastRenewedAtMillis = old?.lastRenewedAtMillis ?: 0L,
+                    nowMillis = System.currentTimeMillis()
+                ) && u.uuid !in renewalInvoicedThisSync
                 val shouldInvoiceRenew = renewalNeedsInvoice && !shouldInvoiceNew
                 if (shouldInvoiceNew || shouldInvoiceRenew) {
                     // ۱) مشتری: پیش‌تر در همین دور حل/ساخته شده است

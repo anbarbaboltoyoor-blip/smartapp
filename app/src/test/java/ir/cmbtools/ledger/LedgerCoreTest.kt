@@ -525,6 +525,52 @@ class PanelSyncRulesTest {
             PanelSyncRules.renewalCooldownRemainingMillis(now + 60_000L, now)
         )
     }
+
+    @Test
+    fun fresh_renewal_event_is_not_invoiced_again_but_pending_retry_always_runs() {
+        val now = 1_760_000_000_000L
+
+        // رویدادِ تازه (پرش انقضا) با محدودیت فعال → فاکتور تکراری نمی‌گیرد
+        // (مثلاً فرمان پیامکی ساعت ۲۲:۳۶ فاکتورش را صادر کرده؛ همگام‌سازی ۲۳:۰۹ نباید دوباره صادر کند)
+        assertFalse(
+            PanelSyncRules.renewalInvoiceDue(
+                renewed = true, pendingRenewal = false,
+                lastRenewedAtMillis = now - 33 * 60_000L, nowMillis = now
+            )
+        )
+
+        // فاکتورِ ناموفقِ قبلی (pending) → همیشه دوباره تلاش می‌شود، حتی داخل محدودیت
+        assertTrue(
+            PanelSyncRules.renewalInvoiceDue(
+                renewed = false, pendingRenewal = true,
+                lastRenewedAtMillis = now - 33 * 60_000L, nowMillis = now
+            )
+        )
+
+        // رویدادِ بدون هیچ تمدید ثبت‌شده (مثلاً تمدید بیرون از اپ) → فاکتور می‌گیرد
+        assertTrue(
+            PanelSyncRules.renewalInvoiceDue(
+                renewed = true, pendingRenewal = false,
+                lastRenewedAtMillis = 0L, nowMillis = now
+            )
+        )
+
+        // تمدیدِ قدیمی‌تر از ۲۴ ساعت → رویدادِ تازه آزاد است
+        assertTrue(
+            PanelSyncRules.renewalInvoiceDue(
+                renewed = true, pendingRenewal = false,
+                lastRenewedAtMillis = now - 25 * 3_600_000L, nowMillis = now
+            )
+        )
+
+        // نه رویداد، نه pending → فاکتوری در کار نیست
+        assertFalse(
+            PanelSyncRules.renewalInvoiceDue(
+                renewed = false, pendingRenewal = false,
+                lastRenewedAtMillis = 0L, nowMillis = now
+            )
+        )
+    }
 }
 
 class InvoiceTemplateTest {
