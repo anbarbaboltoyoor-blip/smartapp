@@ -173,13 +173,16 @@ object PanelSyncRules {
         pendingRenewal: Boolean,
         lastRenewedAtMillis: Long,
         nowMillis: Long,
-        cooldownMillis: Long = RENEWAL_COOLDOWN_MILLIS
+        cooldownMillis: Long = RENEWAL_COOLDOWN_MILLIS,
+        lastInvoicedAtMillis: Long = 0L
     ): Boolean {
         if (!renewed && !pendingRenewal) return false
         // فاکتورِ ناموفقِ قبلی: بدون در نظر گرفتن محدودیت، دوباره صادر می‌شود
         if (pendingRenewal) return true
-        // رویدادِ تازه با محدودیت ۲۴ ساعتهٔ فعال → تکراری است، فاکتور نمی‌گیرد
-        return renewalCooldownRemainingMillis(lastRenewedAtMillis, nowMillis, cooldownMillis) <= 0L
+        // جدیدترین نشانِ ثبت‌شده (تمدید یا فاکتور) مبنای محدودیت است؛
+        // حتی اگر فقط نشانِ فاکتور مانده باشد، رویدادِ تازه تکراری محسوب می‌شود
+        val cooldownFrom = maxOf(lastRenewedAtMillis, lastInvoicedAtMillis)
+        return renewalCooldownRemainingMillis(cooldownFrom, nowMillis, cooldownMillis) <= 0L
     }
 
     fun renewalCooldownRemainingMillis(

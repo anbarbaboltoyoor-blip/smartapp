@@ -157,7 +157,8 @@ class SyncEngine(
                 // محدودیت ۲۴ ساعتهٔ تمدید — همان قاعدهٔ فرمان پیامکی و دکمهٔ اپ:
                 // بدون این، حلقهٔ «حجم تمام‌شده» در هر همگام‌سازی دوباره تمدید و فاکتور می‌ساخت.
                 if (PanelSyncRules.renewalCooldownRemainingMillis(
-                        old.lastRenewedAtMillis, System.currentTimeMillis()
+                        maxOf(old.lastRenewedAtMillis, old.lastInvoicedRenewalAtMillis),
+                        System.currentTimeMillis()
                     ) > 0L
                 ) continue
                 val quotaEnded = u.usageLimitGb > 0.0 && u.currentUsageGb >= u.usageLimitGb
@@ -280,8 +281,12 @@ class SyncEngine(
                 oldNotStarted = (old?.startEpochDay ?: 0L) == 0L,
                 newNotStarted = u.notStarted
             )
+            // بازخوانی تازهٔ نشان‌ها پیش از تصمیم صدور: اگر فرمان پیامکی/دکمهٔ اپ همین حوالی
+            // نشان را ثبت کرده باشد، خواندنِ کهنه نباید باعث فاکتور تکراری شود.
+            val freshMarkers = panelDao.byPanelUuid(u.uuid) ?: old
             // اگر فاکتور رویداد تمدید قبلی ناموفق بوده باشد، در این sync دوباره امتحان می‌شود.
-            val pendingRenewal = old != null && old.lastRenewedAtMillis > old.lastInvoicedRenewalAtMillis
+            val pendingRenewal = freshMarkers != null &&
+                freshMarkers.lastRenewedAtMillis > freshMarkers.lastInvoicedRenewalAtMillis
             // زمان آخرین تمدید برای نمایش در کارت اکانت و اتصال به فاکتور موفق.
             val renewedAt = renewalInvoicedAtThisSync[u.uuid]
                 ?: if (renewed) System.currentTimeMillis() else (old?.lastRenewedAtMillis ?: 0L)
@@ -344,8 +349,9 @@ class SyncEngine(
                 val renewalNeedsInvoice = PanelSyncRules.renewalInvoiceDue(
                     renewed = renewed,
                     pendingRenewal = pendingRenewal,
-                    lastRenewedAtMillis = old?.lastRenewedAtMillis ?: 0L,
-                    nowMillis = System.currentTimeMillis()
+                    lastRenewedAtMillis = freshMarkers?.lastRenewedAtMillis ?: 0L,
+                    nowMillis = System.currentTimeMillis(),
+                    lastInvoicedAtMillis = freshMarkers?.lastInvoicedRenewalAtMillis ?: 0L
                 ) && u.uuid !in renewalInvoicedThisSync
                 val shouldInvoiceRenew = renewalNeedsInvoice && !shouldInvoiceNew
                 if (shouldInvoiceNew || shouldInvoiceRenew) {

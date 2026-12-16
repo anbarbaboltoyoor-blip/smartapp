@@ -571,6 +571,35 @@ class PanelSyncRulesTest {
             )
         )
     }
+
+    @Test
+    fun cooldown_uses_latest_marker_even_when_last_renewed_is_missing() {
+        val now = 1_760_000_000_000L
+        // فقط نشانِ فاکتور ثبت شده (lastRenewed صفر) → رویدادِ تازه همچنان مسدود است
+        assertFalse(
+            PanelSyncRules.renewalInvoiceDue(
+                renewed = true, pendingRenewal = false,
+                lastRenewedAtMillis = 0L, nowMillis = now,
+                lastInvoicedAtMillis = now - 60_000L
+            )
+        )
+        // هیچ نشانی → آزاد
+        assertTrue(
+            PanelSyncRules.renewalInvoiceDue(
+                renewed = true, pendingRenewal = false,
+                lastRenewedAtMillis = 0L, nowMillis = now,
+                lastInvoicedAtMillis = 0L
+            )
+        )
+        // نشانِ قدیمی‌تر از ۲۴ ساعت → آزاد
+        assertTrue(
+            PanelSyncRules.renewalInvoiceDue(
+                renewed = true, pendingRenewal = false,
+                lastRenewedAtMillis = 0L, nowMillis = now,
+                lastInvoicedAtMillis = now - 25 * 3_600_000L
+            )
+        )
+    }
 }
 
 class InvoiceTemplateTest {
