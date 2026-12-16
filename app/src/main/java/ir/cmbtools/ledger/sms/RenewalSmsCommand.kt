@@ -72,6 +72,7 @@ class RenewalSmsCommandProcessor(
             return Result(false, "فرمان تمدید رد شد: تخفیف از قیمت بسته بیشتر است")
         }
 
+        val previousInvoicedAt = account.lastInvoicedRenewalAtMillis
         return try {
             val provision = panelService.renew(account.panelUserUuid, command.gb, account.days)
             val adminReport = billing.sendRenewalReport(
@@ -94,6 +95,8 @@ class RenewalSmsCommandProcessor(
                 note = "تمدید با پیامک فرمانی"
             )
             if (!invoice.ok) {
+                // فاکتوری ساخته نشده؛ نشان را باز می‌کنیم تا همگام‌سازی بعدی دوباره تلاش کند
+                panelService.rearmRenewalInvoiced(account.panelUserUuid, previousInvoicedAt)
                 Result(
                     false,
                     "اکانت تمدید شد، اما فاکتور صادر نشد: ${invoice.message}" +

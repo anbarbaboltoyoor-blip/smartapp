@@ -175,6 +175,7 @@ class SyncEngine(
                     continue
                 }
 
+                val previousInvoicedAt = old.lastInvoicedRenewalAtMillis
                 val provision = runCatching { panelService.renew(u.uuid, gb, days) }.getOrElse { error ->
                     skipped++
                     problems += "تمدید خودکار ${u.name} انجام نشد: ${error.message ?: "خطای پنل"}"
@@ -217,6 +218,8 @@ class SyncEngine(
                     renewalInvoicedAtThisSync[u.uuid] = renewalAt
                     if (invoice.smsSent) sms++
                 } else if (invoice != null) {
+                    // فاکتوری ساخته نشده؛ نشان را باز می‌کنیم تا همگام‌سازی بعدی دوباره تلاش کند
+                    runCatching { panelService.rearmRenewalInvoiced(u.uuid, previousInvoicedAt) }
                     skipped++
                     problems += "اکانت ${u.name} تمدید شد، اما فاکتور صادر نشد: ${invoice.message}"
                 }

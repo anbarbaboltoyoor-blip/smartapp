@@ -487,10 +487,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
             // اول تمدید واقعی در پنل؛ فقط در صورت موفقیت، فاکتور صادر و پیامک ارسال می‌شود.
             // (قبلاً فاکتور قبل از پنل ساخته می‌شد و در حالت آفلاین هم پیامک فاکتور می‌رفت.)
+            val previousInvoicedAt = existingAccount?.lastInvoicedRenewalAtMillis ?: 0L
             val provision = c.panelService.renew(panelUuid, gb, days)
             renewed = true
 
-            val invoiceId = c.invoices.create(
+            val created = runCatching {
+            c.invoices.create(
                 customerId = customerId,
                 lines = listOf(
                     NewInvoiceLine(
@@ -506,6 +508,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 cardNumber = settings.value.paymentCardNumber,
                 kind = InvoiceKind.RENEW
             )
+            }
+            val invoiceId = if (created.isFailure) {
+                // ساخت فاکتور شکست خورد (تراکنش برمی‌گردد) → نشان را باز کن تا همگام‌سازی بعدی تلاش کند
+                c.panelService.rearmRenewalInvoiced(panelUuid, previousInvoicedAt)
+                throw created.exceptionOrNull() ?: IllegalStateException("خطای صدور فاکتور")
+            } else created.getOrThrow()
             c.invoices.setPanelInfo(
                 invoiceId,
                 provision.uuid,
