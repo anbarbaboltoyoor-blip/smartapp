@@ -157,7 +157,8 @@ class SyncEngine(
                 // محدودیت ۲۴ ساعتهٔ تمدید — همان قاعدهٔ فرمان پیامکی و دکمهٔ اپ:
                 // بدون این، حلقهٔ «حجم تمام‌شده» در هر همگام‌سازی دوباره تمدید و فاکتور می‌ساخت.
                 if (PanelSyncRules.renewalCooldownRemainingMillis(
-                        old.lastRenewedAtMillis, System.currentTimeMillis()
+                        maxOf(old.lastRenewedAtMillis, old.lastInvoicedRenewalAtMillis),
+                        System.currentTimeMillis()
                     ) > 0L
                 ) continue
                 val quotaEnded = u.usageLimitGb > 0.0 && u.currentUsageGb >= u.usageLimitGb
@@ -174,6 +175,7 @@ class SyncEngine(
                     continue
                 }
 
+                val previousInvoicedAt = old.lastInvoicedRenewalAtMillis
                 val provision = runCatching { panelService.renew(u.uuid, gb, days) }.getOrElse { error ->
                     skipped++
                     problems += "تمدید خودکار ${u.name} انجام نشد: ${error.message ?: "خطای پنل"}"
@@ -216,6 +218,8 @@ class SyncEngine(
                     renewalInvoicedAtThisSync[u.uuid] = renewalAt
                     if (invoice.smsSent) sms++
                 } else if (invoice != null) {
+                    // فاکتوری ساخته نشده؛ نشان را باز می‌کنیم تا همگام‌سازی بعدی دوباره تلاش کند
+                    runCatching { panelService.rearmRenewalInvoiced(u.uuid, previousInvoicedAt) }
                     skipped++
                     problems += "اکانت ${u.name} تمدید شد، اما فاکتور صادر نشد: ${invoice.message}"
                 }
@@ -280,14 +284,28 @@ class SyncEngine(
                 oldNotStarted = (old?.startEpochDay ?: 0L) == 0L,
                 newNotStarted = u.notStarted
             )
+            // بازخوانی تازهٔ نشان‌ها پیش از تصمیم صدور: اگر فرمان پیامکی/دکمهٔ اپ همین حوالی
+            // نشان را ثبت کرده باشد، خواندنِ کهنه نباید باعث فاکتور تکراری شود.
+            val freshMarkers = panelDao.byPanelUuid(u.uuid) ?: old
             // اگر فاکتور رویداد تمدید قبلی ناموفق بوده باشد، در این sync دوباره امتحان می‌شود.
-            val pendingRenewal = old != null && old.lastRenewedAtMillis > old.lastInvoicedRenewalAtMillis
+            val pendingRenewal = freshMarkers != null &&
+                freshMarkers.lastRenewedAtMillis > freshMarkers.lastInvoicedRenewalAtMillis
             // زمان آخرین تمدید برای نمایش در کارت اکانت و اتصال به فاکتور موفق.
             val renewedAt = renewalInvoicedAtThisSync[u.uuid]
                 ?: if (renewed) System.currentTimeMillis() else (old?.lastRenewedAtMillis ?: 0L)
             val renewalReportedByConcurrentLocalAction = renewed && old != null &&
                 (panelDao.byPanelUuid(u.uuid)?.lastRenewedAtMillis ?: 0L) > old.lastRenewedAtMillis
-            if (renewed && u.uuid !in renewalReportedThisSync && !renewalReportedByConcurrentLocalAction) {
+            // گزارشِ تمدید فقط وقتی محدودیت تمام شده باشد — پرشِ ناشی از همان تمدیدِ
+            // چند دقیقه پیشِ فرمان پیامکی، گزارشِ تکراری برای مدیر نمی‌فرستد
+            val reportCooldownOpen = PanelSyncRules.renewalCooldownRemainingMillis(
+                maxOf(
+                    freshMarkers?.lastRenewedAtMillis ?: 0L,
+                    freshMarkers?.lastInvoicedRenewalAtMillis ?: 0L
+                ),
+                System.currentTimeMillis()
+            ) <= 0L
+            if (renewed && reportCooldownOpen &&
+                u.uuid !in renewalReportedThisSync && !renewalReportedByConcurrentLocalAction) {
                 renewalReportedThisSync += u.uuid
                 val reportPackage = runCatching {
                     billing.priceFor(u.usageLimitGb, u.packageDays)?.name.orEmpty()
@@ -344,8 +362,9 @@ class SyncEngine(
                 val renewalNeedsInvoice = PanelSyncRules.renewalInvoiceDue(
                     renewed = renewed,
                     pendingRenewal = pendingRenewal,
-                    lastRenewedAtMillis = old?.lastRenewedAtMillis ?: 0L,
-                    nowMillis = System.currentTimeMillis()
+                    lastRenewedAtMillis = freshMarkers?.lastRenewedAtMillis ?: 0L,
+                    nowMillis = System.currentTimeMillis(),
+                    lastInvoicedAtMillis = freshMarkers?.lastInvoicedRenewalAtMillis ?: 0L
                 ) && u.uuid !in renewalInvoicedThisSync
                 val shouldInvoiceRenew = renewalNeedsInvoice && !shouldInvoiceNew
                 if (shouldInvoiceNew || shouldInvoiceRenew) {
@@ -428,6 +447,9 @@ class SyncEngine(
 
             if (customerId > 0) linked++
 
+            // بازخوانی تازه پیش از نوشتن: نشان‌ها با mergeMarker فقط جلو می‌روند تا
+            // upsertِ همزمانِ قدیمی، نشانِ فرمانِ پیامکی را به عقب برنگرداند
+            val freshAtWrite = panelDao.byPanelUuid(u.uuid)
             panelDao.upsertAccount(
                 PanelAccount(
                     id = old?.id ?: 0,
@@ -446,9 +468,12 @@ class SyncEngine(
                     subscriptionUrl = client.subscriptionUrl(u.uuid, linkBase),
                     prevExpireEpochDay = oldExpire,
                     lastInvoicedExpireEpochDay = lastInvoicedExpire,
-                    lastRenewedAtMillis = renewedAt,
-                    lastInvoicedRenewalAtMillis = renewalInvoicedAtThisSync[u.uuid]
-                        ?: (old?.lastInvoicedRenewalAtMillis ?: 0L),
+                    lastRenewedAtMillis = PanelSyncRules.mergeMarker(
+                        freshAtWrite?.lastRenewedAtMillis ?: 0L, renewedAt),
+                    lastInvoicedRenewalAtMillis = PanelSyncRules.mergeMarker(
+                        freshAtWrite?.lastInvoicedRenewalAtMillis ?: 0L,
+                        renewalInvoicedAtThisSync[u.uuid]
+                            ?: (old?.lastInvoicedRenewalAtMillis ?: 0L)),
                     autoRenewEnabled = old?.autoRenewEnabled ?: false,
                     initialInvoiceSuppressed = old?.initialInvoiceSuppressed ?: false,
                     overdueDisabledAtMillis = old?.overdueDisabledAtMillis ?: 0L

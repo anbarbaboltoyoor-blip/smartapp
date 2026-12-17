@@ -148,6 +148,16 @@ class PanelService(
         panelDao.upsertAccount(account.copy(lastInvoicedRenewalAtMillis = account.lastRenewedAtMillis))
     }
 
+    /**
+     * بازکردنِ نشانِ فاکتور تمدید پس از **شکستِ تمیزِ** صدور (هیچ فاکتوری ساخته نشده) تا
+     * همگام‌سازی بعدی دوباره تلاش کند. فقط در شکست‌های بدون فاکتور فراخوانی شود — در مسیر
+     * استثنا هرگز، چون فاکتور ممکن است قبلاً ساخته شده باشد (جلوگیری از تکراری).
+     */
+    suspend fun rearmRenewalInvoiced(uuid: String, previousInvoicedAtMillis: Long) {
+        val account = panelDao.byPanelUuid(uuid) ?: return
+        panelDao.upsertAccount(account.copy(lastInvoicedRenewalAtMillis = previousInvoicedAtMillis))
+    }
+
     suspend fun setAutoRenew(uuid: String, enabled: Boolean) {
         val account = panelDao.byPanelUuid(uuid) ?: error("اکانت پنل پیدا نشد")
         if (enabled && (account.customerId <= 0 || account.gb <= 0.0 || account.days <= 0)) {
@@ -210,7 +220,10 @@ class PanelService(
                 // فاکتور تمدید پیش از فراخوانی این متد صادر شده است
                 lastInvoicedExpireEpochDay = user.expireEpochDay,
                 lastRenewedAtMillis = now,
-                lastInvoicedRenewalAtMillis = existing?.lastInvoicedRenewalAtMillis ?: 0L,
+                // هر دو نشان هم‌زمان برابر می‌شوند تا همگام‌سازیِ همزمان «pending» نبیند و
+                // فاکتور تکراری نسازد؛ اگر صدور فاکتور تمیز شکست بخورد، فراخواننده با
+                // rearmRenewalInvoiced نشان را دوباره باز می‌کند.
+                lastInvoicedRenewalAtMillis = now,
                 autoRenewEnabled = existing?.autoRenewEnabled ?: false,
                 initialInvoiceSuppressed = existing?.initialInvoiceSuppressed ?: false,
                 overdueDisabledAtMillis = existing?.overdueDisabledAtMillis ?: 0L
