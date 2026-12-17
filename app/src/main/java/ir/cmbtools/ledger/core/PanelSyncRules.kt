@@ -185,6 +185,15 @@ object PanelSyncRules {
         return renewalCooldownRemainingMillis(cooldownFrom, nowMillis, cooldownMillis) <= 0L
     }
 
+    /**
+     * ادغام نشانِ زمانی هنگام `upsert`: نشان **فقط جلو می‌رود**.
+     * همگام‌سازیِ همزمانی که پیش از تمدیدِ پنل خوانده باشد، هرگز نمی‌تواند
+     * `lastRenewed`/`lastInvoiced` فرمانِ پیامکی را به عقب برگرداند — وگرنه
+     * محدودیت ۲۴ ساعته کور می‌شد و فاکتور تکراری (مثل ۴ دقیقه بعد) صادر می‌شد.
+     */
+    fun mergeMarker(freshMillis: Long, computedMillis: Long): Long =
+        maxOf(freshMillis, computedMillis)
+
     fun renewalCooldownRemainingMillis(
         lastRenewedAtMillis: Long,
         nowMillis: Long,

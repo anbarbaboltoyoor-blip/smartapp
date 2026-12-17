@@ -600,6 +600,19 @@ class PanelSyncRulesTest {
             )
         )
     }
+
+    @Test
+    fun merge_marker_never_moves_backwards() {
+        // تازه‌تر از محاسبه‌شده → حفظ می‌شود (upsert همزمانِ قدیمی کور نمی‌شود)
+        assertEquals(1_760_000_000_000L,
+            PanelSyncRules.mergeMarker(1_760_000_000_000L, 0L))
+        assertEquals(1_760_000_000_000L,
+            PanelSyncRules.mergeMarker(1_760_000_000_000L, 1_750_000_000_000L))
+        // محاسبه‌شده تازه‌تر → جلو می‌رود
+        assertEquals(1_760_000_000_000L,
+            PanelSyncRules.mergeMarker(0L, 1_760_000_000_000L))
+        assertEquals(0L, PanelSyncRules.mergeMarker(0L, 0L))
+    }
 }
 
 class InvoiceTemplateTest {

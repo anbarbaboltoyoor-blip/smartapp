@@ -295,7 +295,17 @@ class SyncEngine(
                 ?: if (renewed) System.currentTimeMillis() else (old?.lastRenewedAtMillis ?: 0L)
             val renewalReportedByConcurrentLocalAction = renewed && old != null &&
                 (panelDao.byPanelUuid(u.uuid)?.lastRenewedAtMillis ?: 0L) > old.lastRenewedAtMillis
-            if (renewed && u.uuid !in renewalReportedThisSync && !renewalReportedByConcurrentLocalAction) {
+            // گزارشِ تمدید فقط وقتی محدودیت تمام شده باشد — پرشِ ناشی از همان تمدیدِ
+            // چند دقیقه پیشِ فرمان پیامکی، گزارشِ تکراری برای مدیر نمی‌فرستد
+            val reportCooldownOpen = PanelSyncRules.renewalCooldownRemainingMillis(
+                maxOf(
+                    freshMarkers?.lastRenewedAtMillis ?: 0L,
+                    freshMarkers?.lastInvoicedRenewalAtMillis ?: 0L
+                ),
+                System.currentTimeMillis()
+            ) <= 0L
+            if (renewed && reportCooldownOpen &&
+                u.uuid !in renewalReportedThisSync && !renewalReportedByConcurrentLocalAction) {
                 renewalReportedThisSync += u.uuid
                 val reportPackage = runCatching {
                     billing.priceFor(u.usageLimitGb, u.packageDays)?.name.orEmpty()
@@ -437,6 +447,9 @@ class SyncEngine(
 
             if (customerId > 0) linked++
 
+            // بازخوانی تازه پیش از نوشتن: نشان‌ها با mergeMarker فقط جلو می‌روند تا
+            // upsertِ همزمانِ قدیمی، نشانِ فرمانِ پیامکی را به عقب برنگرداند
+            val freshAtWrite = panelDao.byPanelUuid(u.uuid)
             panelDao.upsertAccount(
                 PanelAccount(
                     id = old?.id ?: 0,
@@ -455,9 +468,12 @@ class SyncEngine(
                     subscriptionUrl = client.subscriptionUrl(u.uuid, linkBase),
                     prevExpireEpochDay = oldExpire,
                     lastInvoicedExpireEpochDay = lastInvoicedExpire,
-                    lastRenewedAtMillis = renewedAt,
-                    lastInvoicedRenewalAtMillis = renewalInvoicedAtThisSync[u.uuid]
-                        ?: (old?.lastInvoicedRenewalAtMillis ?: 0L),
+                    lastRenewedAtMillis = PanelSyncRules.mergeMarker(
+                        freshAtWrite?.lastRenewedAtMillis ?: 0L, renewedAt),
+                    lastInvoicedRenewalAtMillis = PanelSyncRules.mergeMarker(
+                        freshAtWrite?.lastInvoicedRenewalAtMillis ?: 0L,
+                        renewalInvoicedAtThisSync[u.uuid]
+                            ?: (old?.lastInvoicedRenewalAtMillis ?: 0L)),
                     autoRenewEnabled = old?.autoRenewEnabled ?: false,
                     initialInvoiceSuppressed = old?.initialInvoiceSuppressed ?: false,
                     overdueDisabledAtMillis = old?.overdueDisabledAtMillis ?: 0L
