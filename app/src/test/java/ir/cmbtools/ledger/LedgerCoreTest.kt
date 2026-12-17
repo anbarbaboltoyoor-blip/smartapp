@@ -329,11 +329,12 @@ class PanelSyncRulesTest {
     }
 
     @Test
-    fun detects_renewal_only_when_expiry_moves_forward() {
+    fun detects_renewal_only_when_volume_or_days_counter_resets() {
         assertFalse(PanelSyncRules.isRenewal(0, 19000))          // نخستین بار
         assertFalse(PanelSyncRules.isRenewal(19000, 19000))       // بی‌تغییر
         assertFalse(PanelSyncRules.isRenewal(19000, 19000 + 1))   // تغییر ناچیز (ساعت/منطقه)
-        assertTrue(PanelSyncRules.isRenewal(19000, 19031))        // ۳۰ روز جلو
+        // افزودن ۳۰ روز از پنل بدون ریست حجم و start → تمدید نیست، فاکتور نمی‌گیرد
+        assertFalse(PanelSyncRules.isRenewal(19000, 19031))
         assertFalse(PanelSyncRules.isRenewal(19031, 19000))       // عقب رفتن بدون ریست مصرف = تمدید نیست
     }
 
@@ -406,11 +407,14 @@ class PanelSyncRulesTest {
             )
         )
 
-        // ۵) افزایش روزهای باقی‌مانده، حتی با تاریخ انقضای ثابت، ریست زمان/تمدید است.
-        assertTrue(
+        // ۵) افزایش روزِ باقی‌مانده به‌تنهایی (همان چیزی که «افزودن روز» هم ایجاد می‌کند)
+        //    دیگر تمدید نیست — باید حجم ریست شده باشد.
+        assertFalse(
             PanelSyncRules.isRenewal(
                 oldExpireEpochDay = 20_100,
                 newExpireEpochDay = 20_100,
+                oldUsageGb = 6.0,
+                newUsageGb = 6.0,
                 oldRemainingDays = 1,
                 newRemainingDays = 30
             )
@@ -425,11 +429,13 @@ class PanelSyncRulesTest {
                 newRemainingDays = 30
             )
         )
-        // مقدار منفی قبلی (حساب منقضی) معتبر است؛ بازگشت محسوس آن به روزهای مثبت تمدید است.
+        // حساب منقضی که تمدید شده: حجم ریست شده و روزها به مثبت برگشته → تمدید است.
         assertTrue(
             PanelSyncRules.isRenewal(
                 oldExpireEpochDay = 20_100,
                 newExpireEpochDay = 20_100,
+                oldUsageGb = 8.0,
+                newUsageGb = 0.0,
                 oldRemainingDays = -2,
                 newRemainingDays = 30
             )
@@ -451,8 +457,8 @@ class PanelSyncRulesTest {
                 newNotStarted = true
             )
         )
-        //    ولی اگر بسته عوض شود (تمدید بستهٔ شروع‌نشده) → تمدید
-        assertTrue(
+        //    تغییر/افزودن بسته بدون ریست حجم و start (شروع‌نشده یا نه) → تمدید نیست
+        assertFalse(
             PanelSyncRules.isRenewal(
                 oldExpireEpochDay = 20_030,
                 newExpireEpochDay = 20_060,
@@ -462,6 +468,51 @@ class PanelSyncRulesTest {
                 newDays = 60,
                 oldNotStarted = true,
                 newNotStarted = true
+            )
+        )
+    }
+
+    @Test
+    fun adding_days_from_panel_is_not_a_renewal() {
+        // افزودن ۵ روز از پنل: انقضا و روزِ باقی‌مانده جلو می‌رود، مصرف و start ثابت
+        assertFalse(
+            PanelSyncRules.isRenewal(
+                oldExpireEpochDay = 20_100,
+                newExpireEpochDay = 20_105,
+                oldUsageGb = 7.5,
+                newUsageGb = 7.5,
+                oldStartEpochDay = 19_900,
+                newStartEpochDay = 19_900,
+                oldRemainingDays = 10,
+                newRemainingDays = 15,
+                oldDays = 30,
+                newDays = 30
+            )
+        )
+        // حتی اگر پنل روزها را با ویرایشِ تعداد روز اضافه کند (۳۰ → ۳۵) باز هم تمدید نیست
+        assertFalse(
+            PanelSyncRules.isRenewal(
+                oldExpireEpochDay = 20_100,
+                newExpireEpochDay = 20_105,
+                oldUsageGb = 7.5,
+                newUsageGb = 7.5,
+                oldStartEpochDay = 19_900,
+                newStartEpochDay = 19_900,
+                oldDays = 30,
+                newDays = 35
+            )
+        )
+        // ریست واقعی حجم + پاک شدن start → تمدید است
+        assertTrue(
+            PanelSyncRules.isRenewal(
+                oldExpireEpochDay = 20_100,
+                newExpireEpochDay = 20_130,
+                oldUsageGb = 7.5,
+                newUsageGb = 0.0,
+                oldStartEpochDay = 19_900,
+                newStartEpochDay = 0,
+                oldDays = 30,
+                newDays = 30
             )
         )
     }

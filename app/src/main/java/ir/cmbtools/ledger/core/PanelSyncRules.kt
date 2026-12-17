@@ -10,6 +10,10 @@ object PanelSyncRules {
     /** اختلاف مجاز حجم (گیگ) هنگام تطبیق بسته */
     const val GB_TOLERANCE = 0.6
 
+    /** آستانهٔ «ریست شدن حجم»: مصرفِ قبلی باید معنادار باشد و به صفر (یا نزدیک صفر) برگردد. */
+    const val USAGE_RESET_MIN_GB = 0.3
+    const val USAGE_RESET_MAX_GB = 0.3
+
     /**
      * تعریف واحد «اکانت فعال» برای داشبورد: روشن، بسته هنوز منقضی نشده،
      * سهمیه تمام نشده و وضعیت پنل هم صریحاً غیرفعال/منقضی نباشد.
@@ -36,24 +40,13 @@ object PanelSyncRules {
     )
 
     /**
-     * آیا این تغییرات «تمدید» است؟
+     * تشخیص «تمدید»: فقط وقتی که **حجم یا روزِ کاربر واقعاً ریست شده باشد**.
      *
-     * **تعریف تمدید در این اپ:** ریست سهمیهٔ حجم یا آغاز دوبارهٔ دورهٔ زمانی.
-     * هر کاربری در پنل که حجمش ریست شود یا شمارش دوره‌اش از نو آغاز شود، تمدید شده است — حتی اگر
-     * تاریخ انقضای قبلی‌اش دورتر بوده باشد (کاربر استفاده‌نشده).
+     *  - ریستِ حجم: مصرفِ معنادار به صفر برگشته است.
+     *  - ریستِ روزها: `start_date` پاک شده یا جلو رفته (شمارش روز از نو).
      *
-     * حالت‌هایی که تمدید حساب می‌شوند:
-     *  ۱) `start_date` پاک شده (`null`) — همان کاری که دکمهٔ «تمدید» پنل و اپ می‌کند؛
-     *     شمارش روزها از اولین اتصال بعدی شروع می‌شود.
-     *  ۲) تاریخ شروع دوره جلو رفته (تمدید با تاریخ دستی).
-     *  ۳) تاریخ انقضا بیش از ۱ روز جلو رفته (اختلاف ۱ روز = ساعت/منطقه‌زمانی).
-     *  ۴) مصرف حجم به‌طور محسوس کاهش/ریست شده، حتی اگر تاریخ یا بسته تغییر نکرده باشد.
-     *  ۵) روزهای باقی‌مانده به‌طور محسوس افزایش یافته یا از انقضا به دورهٔ فعال برگشته باشد.
-     *
-     * حالت «بستهٔ شروع‌نشده»: در نسخه‌های ۱۱–۱۳ تا اولین اتصال کاربر `start_date`
-     * خالی است، پس تاریخ انقضا فقط یک «پیش‌بینی روزانه» است و هر روز یک روز جلو
-     * می‌رود. در این حالت به تاریخ انقضا تکیه نمی‌کنیم و فقط تغییر خودِ بسته
-     * (روز/حجم) را نشانهٔ تمدید می‌گیریم.
+     * **افزودن روز/حجم از پنل** و ویرایش بسته/سقف: نه مصرف صفر می‌شود نه `start`
+     * دست می‌خورد → تمدید محسوب نمی‌شود و فاکتوری صادر نمی‌شود.
      */
     fun isRenewal(
         oldExpireEpochDay: Long,
@@ -71,40 +64,12 @@ object PanelSyncRules {
         oldNotStarted: Boolean = false,
         newNotStarted: Boolean = false
     ): Boolean {
-        // افزایش محسوس روزهای باقی‌مانده فقط وقتی معتبر است که مقدار قبلی واقعاً ذخیره شده باشد.
-        // صفر در بکاپ‌های قدیمی/بازیابی‌شده یعنی «نامعلوم»؛ آن را با صفر روز باقی‌مانده اشتباه نگیریم.
-        val remainingDaysReset = oldRemainingDays != 0 && newRemainingDays > oldRemainingDays + 1
-        if (remainingDaysReset) return true
-
-        // هر دو «شروع‌نشده»: انقضا فقط پیش‌بینی است، نه واقعیت؛ تغییر بسته یا ریست مصرف
-        // نشانهٔ تمدید محسوب می‌شود.
-        val usageReset = oldUsageGb > 0.3 && newUsageGb + 0.3 < oldUsageGb
-        if (oldNotStarted && newNotStarted) {
-            val packageChanged = newDays > 0 && newDays != oldDays
-            val limitChanged = oldLimitGb > 0 &&
-                kotlin.math.abs(newLimitGb - oldLimitGb) > GB_TOLERANCE
-            return packageChanged || limitChanged || usageReset
-        }
-
-        // اگر مصرف حجم واقعاً به مقدار پایین‌تری برگشت، خودِ ریست برای تمدید کافی است؛
-        // لازم نیست تاریخ انقضا یا بسته هم حتماً عوض شده باشد.
+        // ریستِ حجم: مصرفِ معنادارِ قبلی، الان به صفر (یا نزدیک صفر) برگشته
+        val usageReset = oldUsageGb > USAGE_RESET_MIN_GB && newUsageGb <= USAGE_RESET_MAX_GB
         if (usageReset) return true
-        // تغییر مدت بستهٔ یک حساب شناخته‌شده هم شروع دورهٔ جدید محسوب می‌شود.
-        if (oldDays > 0 && newDays > 0 && oldDays != newDays) return true
-
-        // اکانتی که هنوز تاریخ انقضای قبلی ندارد، فقط با شواهد صریح شروع دوره شناخته می‌شود.
-        if (oldExpireEpochDay <= 0) {
-            return oldStartEpochDay > 0 &&
-                (newStartEpochDay == 0L || newStartEpochDay > oldStartEpochDay + 1)
-        }
-
-        // ۱) شمارش روزها از نو: start_date پاک شده است
-        if (oldStartEpochDay > 0 && newStartEpochDay == 0L) return true
-        // ۲) تاریخ شروع دوره جلو رفته
-        if (oldStartEpochDay > 0 && newStartEpochDay > oldStartEpochDay + 1) return true
-        // ۳) تاریخ انقضا جلو رفته
-        if (newExpireEpochDay > oldExpireEpochDay + 1) return true
-
+        // ریستِ روزها: start پاک شده (شروع دوبارهٔ شمارش) یا جلو رفته (پس از ریست، اتصال دوباره)
+        if (oldStartEpochDay > 0L && newStartEpochDay == 0L) return true
+        if (oldStartEpochDay > 0L && newStartEpochDay > oldStartEpochDay + 1L) return true
         return false
     }
 
