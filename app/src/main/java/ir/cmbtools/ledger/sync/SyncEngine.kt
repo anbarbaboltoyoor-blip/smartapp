@@ -154,10 +154,13 @@ class SyncEngine(
             for (u in users) {
                 val old = known[u.uuid] ?: continue
                 if (!old.autoRenewEnabled || old.customerId <= 0 || !u.enable) continue
+                // بازخوانی تازه: اگر فرمان پیامکی/دکمه همین حوالی این اکانت را تمدید کرده
+                // باشد، از نشانِ کهنهٔ snapshot استفاده نشود (جلوگیری از فاکتور تکراری)
+                val freshOld = panelDao.byPanelUuid(u.uuid) ?: old
                 // محدودیت ۲۴ ساعتهٔ تمدید — همان قاعدهٔ فرمان پیامکی و دکمهٔ اپ:
                 // بدون این، حلقهٔ «حجم تمام‌شده» در هر همگام‌سازی دوباره تمدید و فاکتور می‌ساخت.
                 if (PanelSyncRules.renewalCooldownRemainingMillis(
-                        maxOf(old.lastRenewedAtMillis, old.lastInvoicedRenewalAtMillis),
+                        maxOf(freshOld.lastRenewedAtMillis, freshOld.lastInvoicedRenewalAtMillis),
                         System.currentTimeMillis()
                     ) > 0L
                 ) continue
@@ -175,7 +178,7 @@ class SyncEngine(
                     continue
                 }
 
-                val previousInvoicedAt = old.lastInvoicedRenewalAtMillis
+                val previousInvoicedAt = freshOld.lastInvoicedRenewalAtMillis
                 val provision = runCatching { panelService.renew(u.uuid, gb, days) }.getOrElse { error ->
                     skipped++
                     problems += "تمدید خودکار ${u.name} انجام نشد: ${error.message ?: "خطای پنل"}"
@@ -287,9 +290,12 @@ class SyncEngine(
             // بازخوانی تازهٔ نشان‌ها پیش از تصمیم صدور: اگر فرمان پیامکی/دکمهٔ اپ همین حوالی
             // نشان را ثبت کرده باشد، خواندنِ کهنه نباید باعث فاکتور تکراری شود.
             val freshMarkers = panelDao.byPanelUuid(u.uuid) ?: old
-            // اگر فاکتور رویداد تمدید قبلی ناموفق بوده باشد، در این sync دوباره امتحان می‌شود.
-            val pendingRenewal = freshMarkers != null &&
-                freshMarkers.lastRenewedAtMillis > freshMarkers.lastInvoicedRenewalAtMillis
+            // فقط «فقطِ واقعی»: فاکتورِ ناموفقِ قبلی دوباره امتحان می‌شود — نه نشانِ کاذبِ
+            // چنددقیقه‌ای که بدون فاکتور جلو رفته باشد (آن فاکتورِ تکراریِ ۱۲:۴۱ را می‌ساخت)
+            val pendingRenewal = freshMarkers != null && PanelSyncRules.pendingRenewalDue(
+                freshMarkers.lastRenewedAtMillis,
+                freshMarkers.lastInvoicedRenewalAtMillis
+            )
             // زمان آخرین تمدید برای نمایش در کارت اکانت و اتصال به فاکتور موفق.
             val renewedAt = renewalInvoicedAtThisSync[u.uuid]
                 ?: if (renewed) System.currentTimeMillis() else (old?.lastRenewedAtMillis ?: 0L)
@@ -417,7 +423,9 @@ class SyncEngine(
                                 issued++
                                 if (result.smsSent) sms++
                                 else if (settings.autoSmsOnInvoice) problems += "${u.name}: ${result.message}"
-                                if (renewalNeedsInvoice) {
+                                // فقط وقتی خودِ فاکتورِ تمدید صادر شده باشد نشان زده می‌شود —
+                                // نه وقتی فاکتورِ «اکانت جدید» جایگزین شده باشد
+                                if (shouldInvoiceRenew) {
                                     lastInvoicedExpire = newExpire
                                     renewalInvoicedThisSync += u.uuid
                                     renewalInvoicedAtThisSync[u.uuid] = renewedAt
@@ -468,8 +476,12 @@ class SyncEngine(
                     subscriptionUrl = client.subscriptionUrl(u.uuid, linkBase),
                     prevExpireEpochDay = oldExpire,
                     lastInvoicedExpireEpochDay = lastInvoicedExpire,
+                    // فقط وقتی فاکتورِ تمدید در همین sync صادر شده نشان جلو می‌رود؛
+                    // وگرنه «پرشِ بدونِ فاکتور» pending کاذب می‌ساخت و sync بعدی تکراری می‌زد
                     lastRenewedAtMillis = PanelSyncRules.mergeMarker(
-                        freshAtWrite?.lastRenewedAtMillis ?: 0L, renewedAt),
+                        freshAtWrite?.lastRenewedAtMillis ?: 0L,
+                        renewalInvoicedAtThisSync[u.uuid]
+                            ?: (freshAtWrite?.lastRenewedAtMillis ?: 0L)),
                     lastInvoicedRenewalAtMillis = PanelSyncRules.mergeMarker(
                         freshAtWrite?.lastInvoicedRenewalAtMillis ?: 0L,
                         renewalInvoicedAtThisSync[u.uuid]
