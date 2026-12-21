@@ -653,6 +653,24 @@ class PanelSyncRulesTest {
     }
 
     @Test
+    fun false_pushed_marker_does_not_create_pending_but_real_retry_does() {
+        val now = 1_760_000_000_000L
+        // برابر → فاکتورِ در جریانی نیست
+        assertFalse(PanelSyncRules.pendingRenewalDue(now, now))
+        // نشان چند دقیقه بدون فاکتور جلو رفته (باگِ ۱۲:۰۴ → ۱۲:۴۱) → فاکتور تکراری نمی‌زند
+        assertFalse(PanelSyncRules.pendingRenewalDue(now, now - 37 * 60_000L))
+        assertFalse(PanelSyncRules.pendingRenewalDue(now, now - 7 * 60_000L))
+        // شکستِ تمیزِ واقعی: فاکتورِ قبلیِ ۲۵ ساعت پیش، فاکتورِ جدید نداریم → تلاش مجدد
+        assertTrue(PanelSyncRules.pendingRenewalDue(now, now - 25 * 3_600_000L))
+        // دقیقاً ۲۴ ساعت → در جریان
+        assertTrue(PanelSyncRules.pendingRenewalDue(now, now - 24 * 3_600_000L))
+        // هرگز فاکتوری نداشته → تلاش مجدد
+        assertTrue(PanelSyncRules.pendingRenewalDue(now, 0L))
+        // نشانِ عقب‌تر → نه
+        assertFalse(PanelSyncRules.pendingRenewalDue(now - 1_000L, now))
+    }
+
+    @Test
     fun merge_marker_never_moves_backwards() {
         // تازه‌تر از محاسبه‌شده → حفظ می‌شود (upsert همزمانِ قدیمی کور نمی‌شود)
         assertEquals(1_760_000_000_000L,

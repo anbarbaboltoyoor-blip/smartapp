@@ -159,6 +159,21 @@ object PanelSyncRules {
     fun mergeMarker(freshMillis: Long, computedMillis: Long): Long =
         maxOf(freshMillis, computedMillis)
 
+    /**
+     * آیا «فاکتورِ تمدیدِ در جریان» واقعی است؟ فقط وقتی فاصلهٔ دو نشان ≥ محدودیتِ تمدید:
+     * فاکتورِ هر تمدیدِ موفق حداقلِ ۲۴ ساعت پس از فاکتورِ قبلی می‌آید (محدودیت)، پس فاصلهٔ
+     * کمتر از ۲۴ ساعت یعنی نشانِ `lastRenewed` بدونِ فاکتور جلو رفته (نشانِ کاذب) و نباید
+     * فاکتورِ تکراری صادر شود. (رفع باگِ فاکتورهای ۱۲:۰۴/۱۲:۴۱ و فاکتورهای تکراریِ اکثر مشتری‌ها)
+     */
+    fun pendingRenewalDue(
+        lastRenewedAtMillis: Long,
+        lastInvoicedAtMillis: Long,
+        cooldownMillis: Long = RENEWAL_COOLDOWN_MILLIS
+    ): Boolean {
+        if (lastRenewedAtMillis <= lastInvoicedAtMillis) return false
+        return lastRenewedAtMillis - lastInvoicedAtMillis >= cooldownMillis
+    }
+
     fun renewalCooldownRemainingMillis(
         lastRenewedAtMillis: Long,
         nowMillis: Long,

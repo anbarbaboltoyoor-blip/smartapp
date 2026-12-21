@@ -22,8 +22,8 @@ android {
         // ── نسخه‌بندی ────────────────────────────────────────────────
         // برای هر آپدیت: versionCode یکی زیاد شود و versionName طبق قاعدهٔ زیر:
         //   تغییر بزرگ → 1.0.0     قابلیت جدید → 0.x.0     رفع باگ → 0.x.y
-        versionCode = 45
-        versionName = "0.12.23"
+        versionCode = 46
+        versionName = "0.12.24"
         resourceConfigurations += listOf("fa", "en")
     }
 
